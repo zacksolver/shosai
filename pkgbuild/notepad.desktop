@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Notepad
+Comment=Read and reshape text files too large for an editor
+Exec=notepad %f
+Icon=notepad
+Terminal=false
+Categories=Utility;TextEditor;
+MimeType=text/plain;
+StartupWMClass=notepad
