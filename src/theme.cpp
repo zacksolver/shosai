@@ -95,6 +95,11 @@ QString Theme::accentForeground() const
     return luminance > .179 ? "black" : "white";
 }
 
+bool Theme::isLight() const
+{
+    return QColor(background()).lightnessF() > 0.6;
+}
+
 void Theme::reload()
 {
     refreshRounding();

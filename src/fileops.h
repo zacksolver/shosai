@@ -22,9 +22,25 @@ struct Result
 using Progress = std::function<void(double fraction, const QString &phase)>;
 using Cancelled = std::function<bool()>;
 
-// External merge sort: sorted runs on disk, then one merge. Descending uses the
-// same machinery with the comparison reversed.
-Result sortFile(const QString &path, bool descending, const Progress &progress, const Cancelled &cancelled);
+enum class SortOrder {
+    Ascending,     // byte-lexicographic A→Z
+    Descending,    // Z→A
+    ShortestFirst, // by length in characters; equal lengths keep file order
+    LongestFirst,
+};
+
+// External merge sort: sorted runs on disk, then one merge. Every order uses
+// the same machinery with a different comparison. The length orders are
+// stable: runs are cut in file order and ties merge by run number.
+Result sortFile(const QString &path, SortOrder order, const Progress &progress, const Cancelled &cancelled);
+
+inline Result sortFile(const QString &path, bool descending, const Progress &progress, const Cancelled &cancelled)
+{
+    return sortFile(path, descending ? SortOrder::Descending : SortOrder::Ascending, progress, cancelled);
+}
+
+// Characters in a UTF-8 line: every byte that does not continue a sequence.
+qint64 utf8Length(const QByteArray &line);
 
 // Remove duplicates by sorting first, then dropping adjacent equal lines. At
 // this size a hash set of every line is not an option, so the file comes out

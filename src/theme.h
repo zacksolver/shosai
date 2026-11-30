@@ -20,7 +20,9 @@ class Theme : public QObject
     Q_PROPERTY(QString muted READ muted NOTIFY changed)
     Q_PROPERTY(QString selection READ selection NOTIFY changed)
     Q_PROPERTY(QString danger READ danger NOTIFY changed)
+    Q_PROPERTY(QString warning READ warning NOTIFY changed)
     Q_PROPERTY(int radius READ radius NOTIFY changed)
+    Q_PROPERTY(bool light READ isLight NOTIFY changed)
 
 public:
     explicit Theme(const QString &currentDirectory = {}, QObject *parent = nullptr, const QString &hyprctl = {});
@@ -34,8 +36,17 @@ public:
     QString foreground() const { return m_colors.value(QStringLiteral("foreground"), QStringLiteral("#d4be98")); }
     QString muted() const { return m_colors.value(QStringLiteral("muted"), QStringLiteral("#7c7f74")); }
     QString selection() const { return m_colors.value(QStringLiteral("selection"), QStringLiteral("#32302f")); }
+    QString warning() const { return m_colors.value(QStringLiteral("yellow"), accent()); }
     QString danger() const { return m_colors.value(QStringLiteral("red"), QStringLiteral("#e06c75")); }
     int radius() const { return m_radius; }
+
+    // Any colour from colors.toml by key (red, green, blue, …), or fallback
+    // when the theme does not define it. The syntax highlighter reads these.
+    Q_INVOKABLE QString value(const QString &key, const QString &fallback = {}) const
+    {
+        return m_colors.value(key, fallback);
+    }
+    bool isLight() const;
 
     static QHash<QString, QString> readColors(const QString &path);
 

@@ -3,5 +3,28 @@ set -eu
 
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 "$ROOT/bin/build"
-cd "$ROOT/pkgbuild"
-exec makepkg -fsi "$@"
+
+BIN="$HOME/.local/bin"
+APPS="$HOME/.local/share/applications"
+ICONS="$HOME/.local/share/icons/hicolor/scalable/apps"
+
+mkdir -p "$BIN" "$APPS" "$ICONS"
+install -m755 "$ROOT/build/shosai" "$BIN/shosai"
+install -m644 "$ROOT/pkgbuild/shosai.svg" "$ICONS/shosai.svg"
+
+# The launcher does not always inherit the shell PATH, so point Exec at the
+# absolute path of the user-local binary.
+sed "s|^Exec=.*|Exec=$BIN/shosai %F|" "$ROOT/pkgbuild/shosai.desktop" > "$APPS/shosai.desktop"
+chmod 644 "$APPS/shosai.desktop"
+
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database "$APPS" >/dev/null 2>&1 || true
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" >/dev/null 2>&1 || true
+fi
+
+echo "Installed Shosai for $USER only:"
+echo "  $BIN/shosai"
+echo "  $APPS/shosai.desktop"
+echo "  $ICONS/shosai.svg"

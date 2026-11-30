@@ -128,7 +128,7 @@ struct WorkDir
 
     bool make(const QString &base)
     {
-        path = base + QStringLiteral("/.notepad-work-%1").arg(QCoreApplication::applicationPid());
+        path = base + QStringLiteral("/.shosai-work-%1").arg(QCoreApplication::applicationPid());
         created = QDir().mkpath(path);
         return created;
     }
@@ -176,8 +176,21 @@ bool replaceFile(const QString &path, const QString &finished, QString *error)
 
 namespace FileOps {
 
-Result sortFile(const QString &path, bool descending, const Progress &progress, const Cancelled &cancelled)
+qint64 utf8Length(const QByteArray &line)
 {
+    qint64 count = 0;
+    for (const char byte : line)
+        if ((static_cast<unsigned char>(byte) & 0xC0) != 0x80)
+            ++count;
+    return count;
+}
+
+Result sortFile(const QString &path, SortOrder order, const Progress &progress, const Cancelled &cancelled)
+{
+    const bool descending = order == SortOrder::Descending;
+    const bool byLength = order == SortOrder::ShortestFirst || order == SortOrder::LongestFirst;
+    const bool longestFirst = order == SortOrder::LongestFirst;
+
     Result result;
     const QFileInfo info(path);
     const qint64 size = info.size();
@@ -217,10 +230,24 @@ Result sortFile(const QString &path, bool descending, const Progress &progress, 
         auto flushChunk = [&]() -> bool {
             if (lines.isEmpty())
                 return true;
-            if (descending)
+            if (byLength) {
+                QVector<QPair<qint64, int>> keys;
+                keys.reserve(lines.size());
+                for (int k = 0; k < lines.size(); ++k)
+                    keys.append({utf8Length(lines.at(k)), k});
+                std::stable_sort(keys.begin(), keys.end(), [longestFirst](const auto &a, const auto &b) {
+                    return longestFirst ? a.first > b.first : a.first < b.first;
+                });
+                QVector<QByteArray> ordered;
+                ordered.reserve(lines.size());
+                for (const auto &key : std::as_const(keys))
+                    ordered.append(std::move(lines[key.second]));
+                lines = std::move(ordered);
+            } else if (descending) {
                 std::sort(lines.begin(), lines.end(), std::greater<QByteArray>());
-            else
+            } else {
                 std::sort(lines.begin(), lines.end());
+            }
 
             const QString name = QStringLiteral("%1/c%2").arg(work.path).arg(chunkIndex++, 5, 10, QChar('0'));
             QFile file(name);
@@ -272,14 +299,26 @@ Result sortFile(const QString &path, bool descending, const Progress &progress, 
     }
 
     // Merge the runs. One buffered reader per run, a heap of their first lines.
+    // The comparison says whether a comes out after b.
     struct Node
     {
         QByteArray line;
         int reader = 0;
+        qint64 length = 0;
     };
-    const auto compare = descending
-        ? [](const Node &a, const Node &b) { return a.line < b.line; }
-        : [](const Node &a, const Node &b) { return a.line > b.line; };
+    const auto compare = [order](const Node &a, const Node &b) {
+        switch (order) {
+        case SortOrder::Descending:
+            return a.line < b.line;
+        case SortOrder::ShortestFirst:
+            return a.length != b.length ? a.length > b.length : a.reader > b.reader;
+        case SortOrder::LongestFirst:
+            return a.length != b.length ? a.length < b.length : a.reader > b.reader;
+        case SortOrder::Ascending:
+        default:
+            return a.line > b.line;
+        }
+    };
     std::priority_queue<Node, std::vector<Node>, decltype(compare)> heap(compare);
 
     std::vector<std::unique_ptr<Reader>> readers;
@@ -304,7 +343,7 @@ Result sortFile(const QString &path, bool descending, const Progress &progress, 
     QByteArray line;
     for (int i = 0; i < int(readers.size()); ++i) {
         if (readers[size_t(i)]->next(line))
-            heap.push(Node{line, i});
+            heap.push(Node{line, i, byLength ? utf8Length(line) : 0});
     }
 
     qint64 written = 0;
@@ -322,7 +361,7 @@ Result sortFile(const QString &path, bool descending, const Progress &progress, 
         sinceProgress += node.line.size() + 1;
 
         if (readers[size_t(node.reader)]->next(line))
-            heap.push(Node{line, node.reader});
+            heap.push(Node{line, node.reader, byLength ? utf8Length(line) : 0});
 
         if (sinceProgress > (32LL << 20)) {
             sinceProgress = 0;

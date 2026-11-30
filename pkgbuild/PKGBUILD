@@ -1,7 +1,7 @@
-pkgname=notepad
-pkgver=0.1.0
+pkgname=shosai
+pkgver=0.2.0
 pkgrel=1
-pkgdesc='Read and reshape text files too large for an editor'
+pkgdesc='Text editor with syntax colours and Markdown preview that also opens huge files'
 arch=('x86_64' 'aarch64')
 license=('MIT')
 depends=('qt6-base' 'qt6-declarative' 'qt6-wayland')
@@ -16,8 +16,8 @@ build() {
 
 package() {
   cd "$startdir/.."
-  install -Dm755 build/notepad "$pkgdir/usr/bin/notepad"
+  install -Dm755 build/shosai "$pkgdir/usr/bin/shosai"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
-  install -Dm644 "$startdir/notepad.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/notepad.svg"
-  install -Dm644 "$startdir/notepad.desktop" "$pkgdir/usr/share/applications/notepad.desktop"
+  install -Dm644 "$startdir/shosai.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/shosai.svg"
+  install -Dm644 "$startdir/shosai.desktop" "$pkgdir/usr/share/applications/shosai.desktop"
 }

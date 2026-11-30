@@ -1,8 +1,13 @@
 #include "backend.h"
 
+#include "bookmarks.h"
+
 #include "fileops.h"
 #include "lineindex.h"
+#include "linetools.h"
+#include "markdownrenderer.h"
 #include "portalfilepicker.h"
+#include "syntaxhighlighter.h"
 #include "textmodel.h"
 
 #include <QClipboard>
@@ -12,6 +17,13 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QMetaMethod>
+#include <QQuickTextDocument>
+#include <QSaveFile>
+#include <QTextBlock>
+#include <QTextCursor>
+#include <QTextDocument>
+#include <QStringDecoder>
 #include <QUrl>
 #include <QtConcurrent>
 
@@ -60,6 +72,16 @@ bool containsBytes(const char *haystack, int haystackLength, const char *needle,
     return std::search(haystack, end, needle, needle + needleLength) != end;
 }
 
+// A NUL byte in the first 64 KB means this is not text for an editor.
+bool looksBinary(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return false;
+    const QByteArray head = file.read(64 << 10);
+    return head.contains('\0');
+}
+
 bool isWordChar(QChar character)
 {
     return character.isLetterOrNumber() || character == QLatin1Char('_');
@@ -71,14 +93,59 @@ Backend::Backend(QObject *parent)
     : QObject(parent)
 {
     m_model = new TextModel(this);
+    m_document = new QTextDocument(this);
+    connect(m_document, &QTextDocument::modificationChanged, this, &Backend::modifiedChanged);
+    m_highlighter = new SyntaxHighlighter(this);
+    m_highlighter->setPlainDocument(m_document);
+    connect(this, &Backend::languageChanged, this, [this] { m_highlighter->setLanguage(m_language); });
     m_picker = new PortalFilePicker(this);
-    connect(m_picker, &PortalFilePicker::picked, this, &Backend::openFile);
+    connect(m_picker, &PortalFilePicker::picked, this, [this](const QString &path) {
+        // Inside the tabs the picked file goes to Tabs::openPaths; a lone Backend opens it itself.
+        if (isSignalConnected(QMetaMethod::fromSignal(&Backend::fileChosen)))
+            emit fileChosen(path);
+        else
+            openFile(path);
+    });
     connect(m_picker, &PortalFilePicker::failed, this, [this](const QString &message) {
         setError(message);
+    });
+    connect(m_picker, &PortalFilePicker::savePicked, this, &Backend::saveAsChosen);
+    connect(m_picker, &PortalFilePicker::saveFailed, this, [this](const QString &) {
+        const QString folder = m_path.isEmpty() ? QDir::homePath() : QFileInfo(m_path).absolutePath();
+        const QString name = m_path.isEmpty() ? QStringLiteral("Untitled.txt") : QFileInfo(m_path).fileName();
+        emit saveAsUnavailable(folder + QLatin1Char('/') + name);
     });
 }
 
 Backend::~Backend() = default;
+
+QObject *Backend::highlighter() const
+{
+    return m_highlighter;
+}
+
+bool Backend::modified() const
+{
+    return m_editMode && m_document->isModified();
+}
+
+bool Backend::isBlank() const
+{
+    return m_editMode && m_path.isEmpty() && !m_busy && !m_document->isModified() && m_document->isEmpty();
+}
+
+void Backend::markSaved()
+{
+    m_document->setModified(false);
+}
+
+void Backend::setViewState(const QVariantMap &state)
+{
+    if (state == m_viewState)
+        return;
+    m_viewState = state;
+    emit viewStateChanged();
+}
 
 QObject *Backend::model() const
 {
@@ -92,7 +159,31 @@ bool Backend::hasFile() const
 
 QString Backend::fileName() const
 {
-    return m_path.isEmpty() ? QString() : QFileInfo(m_path).fileName();
+    if (m_path.isEmpty())
+        return m_editMode ? tr("Untitled") : QString();
+    return QFileInfo(m_path).fileName();
+}
+
+QString Backend::languageName() const
+{
+    return SyntaxHighlighter::displayName(m_language);
+}
+
+QString Backend::lineComment() const
+{
+    return SyntaxHighlighter::lineComment(m_language);
+}
+
+QVariantList Backend::languages() const
+{
+    return SyntaxHighlighter::languageList();
+}
+
+QString Backend::fileFolderUrl() const
+{
+    if (m_path.isEmpty())
+        return QString();
+    return QUrl::fromLocalFile(QFileInfo(m_path).absolutePath() + QLatin1Char('/')).toString();
 }
 
 QString Backend::fileDetails() const
@@ -154,7 +245,7 @@ void Backend::postProgress(double fraction, const QString &text)
     }, Qt::QueuedConnection);
 }
 
-void Backend::openFile(const QString &path)
+void Backend::openFile(const QString &path, bool forceView)
 {
     if (m_busy)
         return;
@@ -167,6 +258,14 @@ void Backend::openFile(const QString &path)
 
     setError({});
     setStatus({});
+
+    if (!forceView && info.size() <= kEditLimit && !looksBinary(info.absoluteFilePath())) {
+        if (loadIntoEditor(info.absoluteFilePath()))
+            return;
+    }
+
+    m_editMode = false;
+    m_editorText.clear();
     m_path = info.absoluteFilePath();
     m_matches.clear();
     m_matchLines.clear();
@@ -256,8 +355,9 @@ void Backend::reloadIndex(const QString &message, bool clearMarks)
     });
 }
 
-void Backend::sortLines(bool descending)
+void Backend::sortLines(int order)
 {
+    order = qBound(0, order, 3);
     if (!hasFile() || m_busy)
         return;
 
@@ -269,13 +369,13 @@ void Backend::sortLines(bool descending)
     emit progressChanged();
 
     const QString path = m_path;
-    QtConcurrent::run([this, path, descending] {
+    QtConcurrent::run([this, path, order] {
         const FileOps::Result result = FileOps::sortFile(
-            path, descending,
+            path, static_cast<FileOps::SortOrder>(order),
             [this](double fraction, const QString &phase) { postProgress(fraction, phase); },
             [this] { return m_cancel.loadRelaxed() != 0; });
 
-        QMetaObject::invokeMethod(this, [this, result, descending] {
+        QMetaObject::invokeMethod(this, [this, result, order] {
             if (!result.ok) {
                 setBusy(false);
                 if (result.cancelled)
@@ -284,9 +384,12 @@ void Backend::sortLines(bool descending)
                     setError(result.error);
                 return;
             }
-            reloadIndex(tr("Sorted %1 lines %2.")
-                            .arg(TextModel::formatNumber(result.linesOut),
-                                 descending ? tr("descending") : tr("ascending")),
+            const QString how = order == 0 ? tr("A to Z")
+                              : order == 1 ? tr("Z to A")
+                              : order == 2 ? tr("shortest first")
+                                           : tr("longest first");
+            reloadIndex(tr("Sorted %1 lines, %2. The original is kept as .bak.")
+                            .arg(TextModel::formatNumber(result.linesOut), how),
                         false);
         }, Qt::QueuedConnection);
     });
@@ -641,4 +744,320 @@ QString Backend::lineText(qint64 line) const
 void Backend::copyText(const QString &text)
 {
     QGuiApplication::clipboard()->setText(text);
+}
+
+void Backend::copyLine(qint64 line)
+{
+    if (!m_model || !m_model->lineIndex() || !m_model->lineIndex()->hasLine(line))
+        return;
+    const auto index = m_model->lineIndex();
+    QGuiApplication::clipboard()->setText(LineIndex::decode(index->rawLine(line), index->latin1()));
+    setStatus(tr("Copied line %1.").arg(TextModel::formatNumber(line + 1)));
+}
+
+void Backend::closeLargeFile()
+{
+    if (m_model && m_model->lineIndex()) {
+        m_model->setIndex(nullptr);
+        emit marksChanged();
+    }
+    if (!m_matches.isEmpty() || m_totalMatches) {
+        m_matches.clear();
+        m_matchLines.clear();
+        m_totalMatches = 0;
+        m_matchesTruncated = false;
+        emit matchesChanged();
+    }
+}
+
+bool Backend::loadIntoEditor(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        setError(tr("Cannot read %1").arg(path));
+        return true; // handled: an error, not a reason to try the large view
+    }
+    QByteArray bytes = file.readAll();
+    file.close();
+
+    const bool bom = bytes.startsWith("\xEF\xBB\xBF");
+    if (bom)
+        bytes.remove(0, 3);
+
+    QStringDecoder utf8(QStringDecoder::Utf8);
+    QString text = utf8.decode(bytes);
+    const bool latin1 = utf8.hasError();
+    if (latin1)
+        text = QString::fromLatin1(bytes);
+
+    const bool crlf = text.contains(QLatin1String("\r\n"));
+    if (crlf)
+        text.replace(QLatin1String("\r\n"), QLatin1String("\n"));
+
+    closeLargeFile();
+    m_editMode = true;
+    m_path = path;
+    m_editorText = text;
+    // Colouring past ~9 million characters costs more than it helps.
+    m_highlighter->setActive(text.size() <= 9000000);
+    m_crlf = crlf;
+    m_latin1 = latin1;
+    m_bom = bom;
+
+    const QString firstLine = text.left(text.indexOf(QLatin1Char('\n')));
+    m_language = SyntaxHighlighter::languageFor(path, firstLine.left(200));
+    emit languageChanged();
+    emit fileChanged();
+    emit editorTextReady();
+    setStatus(tr("Opened %1").arg(QFileInfo(path).fileName()));
+    return true;
+}
+
+void Backend::newDocument()
+{
+    if (m_busy)
+        return;
+    closeLargeFile();
+    m_editMode = true;
+    m_path.clear();
+    m_editorText.clear();
+    m_crlf = false;
+    m_latin1 = false;
+    m_bom = false;
+    m_language = QStringLiteral("plain");
+    setError({});
+    emit languageChanged();
+    emit fileChanged();
+    emit editorTextReady();
+    setStatus(tr("New document."));
+}
+
+QString Backend::takeEditorText()
+{
+    QString text;
+    text.swap(m_editorText);
+    return text;
+}
+
+bool Backend::saveText(const QString &text)
+{
+    if (m_path.isEmpty())
+        return false;
+    return saveTextTo(m_path, text);
+}
+
+bool Backend::saveTextTo(const QString &path, const QString &text)
+{
+    if (path.isEmpty())
+        return false;
+    const QString absolute = QFileInfo(path).absoluteFilePath();
+
+    QString out = text;
+    if (m_crlf)
+        out.replace(QLatin1Char('\n'), QLatin1String("\r\n"));
+
+    // Keep a Latin-1 file Latin-1 while everything still fits in it.
+    bool latin1 = m_latin1;
+    if (latin1)
+        latin1 = std::all_of(out.cbegin(), out.cend(), [](QChar c) { return c.unicode() < 256; });
+    QByteArray bytes = latin1 ? out.toLatin1() : out.toUtf8();
+    if (m_bom && !latin1)
+        bytes.prepend("\xEF\xBB\xBF");
+
+    QSaveFile file(absolute);
+    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
+        setError(tr("Cannot save %1: %2").arg(QFileInfo(absolute).fileName(), file.errorString()));
+        return false;
+    }
+
+    const bool renamed = absolute != m_path;
+    m_path = absolute;
+    m_latin1 = latin1;
+    m_editMode = true;
+    if (renamed) {
+        const QString detected = SyntaxHighlighter::languageFor(absolute, text.left(text.indexOf(QLatin1Char('\n'))).left(200));
+        if (detected != QLatin1String("plain") || m_language == QLatin1String("plain")) {
+            m_language = detected;
+            emit languageChanged();
+        }
+    }
+    setError({});
+    emit fileChanged();
+    emit saved();
+    setStatus(tr("Saved %1 at %2").arg(QFileInfo(absolute).fileName(),
+                                        QDateTime::currentDateTime().toString(QStringLiteral("HH:mm"))));
+    return true;
+}
+
+void Backend::saveAs()
+{
+    const QString folder = m_path.isEmpty() ? QDir::homePath() : QFileInfo(m_path).absolutePath();
+    const QString name = m_path.isEmpty() ? QStringLiteral("Untitled.txt") : QFileInfo(m_path).fileName();
+    m_picker->save(name, folder);
+}
+
+void Backend::setLanguage(const QString &language)
+{
+    if (m_language == language)
+        return;
+    m_language = language;
+    emit languageChanged();
+}
+
+QString Backend::transformLines(const QString &text, int operation) const
+{
+    return LineTools::transform(text, operation);
+}
+
+QString Backend::markdownHtml(const QString &text, const QVariantMap &style) const
+{
+    return MarkdownRenderer::toHtml(text, style);
+}
+
+void Backend::copyRange(QQuickTextDocument *document, int start, int end)
+{
+    if (!document || !document->textDocument() || end <= start)
+        return;
+    QTextCursor cursor(document->textDocument());
+    cursor.setPosition(start);
+    cursor.setPosition(end, QTextCursor::KeepAnchor);
+    QString text = cursor.selectedText();
+    text.replace(QChar::ParagraphSeparator, QLatin1Char('\n'));
+    text.replace(QChar::LineSeparator, QLatin1Char('\n'));
+    QGuiApplication::clipboard()->setText(text);
+}
+
+QString Backend::clipboardText() const
+{
+    QString text = QGuiApplication::clipboard()->text();
+    text.replace(QLatin1String("\r\n"), QLatin1String("\n"));
+    return text;
+}
+
+QList<int> Backend::findInDocument(QQuickTextDocument *document, const QString &text, bool caseSensitive,
+                                   bool wholeWord, int limit) const
+{
+    QList<int> found;
+    if (!document || !document->textDocument() || text.isEmpty())
+        return found;
+    // toPlainText keeps one character per position (paragraph breaks become '\n').
+    const QString hay = document->textDocument()->toPlainText();
+    const Qt::CaseSensitivity cs = caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
+    qsizetype from = 0;
+    while (found.size() < limit) {
+        const qsizetype at = hay.indexOf(text, from, cs);
+        if (at < 0)
+            break;
+        from = at + text.size();
+        if (wholeWord) {
+            const bool before = at == 0 || !isWordChar(hay.at(at - 1));
+            const bool after = at + text.size() >= hay.size() || !isWordChar(hay.at(at + text.size()));
+            if (!before || !after)
+                continue;
+        }
+        found.append(int(at));
+    }
+    return found;
+}
+
+void Backend::replaceText(QQuickTextDocument *document, int start, int end, const QString &text)
+{
+    if (!document || !document->textDocument())
+        return;
+    QTextDocument *doc = document->textDocument();
+    const int last = qMax(0, doc->characterCount() - 1);
+    start = qBound(0, start, last);
+    end = qBound(start, end, last);
+    QTextCursor cursor(doc);
+    cursor.beginEditBlock();
+    cursor.setPosition(start);
+    cursor.setPosition(end, QTextCursor::KeepAnchor);
+    cursor.insertText(text);
+    cursor.endEditBlock();
+}
+
+namespace {
+QTextDocument *docOf(QQuickTextDocument *document)
+{
+    return document ? document->textDocument() : nullptr;
+}
+} // namespace
+
+bool Backend::toggleBookmark(QQuickTextDocument *document, int line)
+{
+    return Bookmarks::toggle(docOf(document), line);
+}
+
+int Backend::bookmarkMatches(QQuickTextDocument *document, const QString &text, bool caseSensitive, bool wholeWord)
+{
+    const int added = Bookmarks::markMatching(docOf(document), text, caseSensitive, wholeWord);
+    setStatus(added == 0 ? tr("No new lines contain “%1”.").arg(text)
+                         : tr("Bookmarked %1 lines containing “%2”.").arg(TextModel::formatNumber(added), text));
+    return added;
+}
+
+void Backend::clearBookmarks(QQuickTextDocument *document)
+{
+    Bookmarks::clear(docOf(document));
+    setStatus(tr("Bookmarks cleared."));
+}
+
+int Backend::bookmarkCount(QQuickTextDocument *document) const
+{
+    return Bookmarks::count(docOf(document));
+}
+
+int Backend::removeBookmarkedLines(QQuickTextDocument *document, bool removeMarked)
+{
+    const int removed = Bookmarks::removeLines(docOf(document), removeMarked);
+    setStatus(removeMarked
+                  ? tr("Removed %1 bookmarked lines. Ctrl+Z brings them back.").arg(TextModel::formatNumber(removed))
+                  : tr("Kept only the bookmarked lines; removed %1 others. Ctrl+Z brings them back.").arg(TextModel::formatNumber(removed)));
+    return removed;
+}
+
+int Backend::copyBookmarkedLines(QQuickTextDocument *document)
+{
+    QTextDocument *doc = docOf(document);
+    const int lines = Bookmarks::count(doc);
+    QGuiApplication::clipboard()->setText(Bookmarks::linesText(doc, true));
+    setStatus(tr("Copied %1 bookmarked lines.").arg(TextModel::formatNumber(lines)));
+    return lines;
+}
+
+int Backend::cutBookmarkedLines(QQuickTextDocument *document)
+{
+    QTextDocument *doc = docOf(document);
+    const int lines = Bookmarks::count(doc);
+    if (lines == 0) {
+        setStatus(tr("Nothing is bookmarked. Ctrl+B bookmarks the current line."));
+        return 0;
+    }
+    QGuiApplication::clipboard()->setText(Bookmarks::linesText(doc, true));
+    Bookmarks::removeLines(doc, true);
+    setStatus(tr("Cut %1 bookmarked lines to the clipboard. Ctrl+Z brings them back.").arg(TextModel::formatNumber(lines)));
+    return lines;
+}
+
+QVariantList Backend::lineRangeSpan(QQuickTextDocument *document, int from, int to) const
+{
+    QTextDocument *doc = docOf(document);
+    if (!doc)
+        return {};
+    const int count = doc->blockCount();
+    if (from < 1 || to < 1 || from > count || to > count)
+        return {};
+    if (from > to)
+        std::swap(from, to);
+    const QTextBlock first = doc->findBlockByNumber(from - 1);
+    const QTextBlock last = doc->findBlockByNumber(to - 1);
+    const QTextBlock after = last.next();
+    // QTextDocument::characterCount() counts one trailing paragraph separator the editor never shows.
+    const int end = after.isValid() ? after.position() : doc->characterCount() - 1;
+    return {first.position(), end};
+}
+
+int Backend::nextBookmark(QQuickTextDocument *document, int line, bool forward) const
+{
+    return Bookmarks::next(docOf(document), line, forward);
 }

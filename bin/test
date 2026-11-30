@@ -5,6 +5,20 @@ ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 mkdir -p "$ROOT/build/tests"
 cd "$ROOT/build/tests"
 
-qmake6 "$ROOT/tests/notepad_tests.pro"
+qmake6 "$ROOT/tests/shosai_tests.pro"
 make -j"$(nproc)"
-QT_QPA_PLATFORM=offscreen ./notepad_tests
+QT_QPA_PLATFORM=offscreen ./shosai_tests
+
+# One window per workspace: picking the window from Hyprland's client list, and the hand-over.
+mkdir -p "$ROOT/build/sitest"
+cd "$ROOT/build/sitest"
+qmake6 "$ROOT/tests/singleinstance_tests.pro"
+make -j"$(nproc)"
+QT_QPA_PLATFORM=offscreen ./singleinstance_tests
+
+# The overview rail: scale steps, line <-> y, bookmark and match caches, drawing.
+mkdir -p "$ROOT/build/railtest"
+cd "$ROOT/build/railtest"
+qmake6 "$ROOT/tests/overviewrail_tests.pro"
+make -j"$(nproc)"
+QT_QPA_PLATFORM=offscreen ./overviewrail_tests
