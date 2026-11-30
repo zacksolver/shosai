@@ -519,7 +519,7 @@ ApplicationWindow {
         win.shownTab = backend
         if (win.findOpen)
             Qt.callLater(win.recomputeMatches)
-        previewTimer.restart()
+        previewPane.refresh()
         Qt.callLater(win.focusEditor)
     }
 
@@ -556,7 +556,7 @@ ApplicationWindow {
         win.bookmarkCount = 0
         if (win.findOpen)
             win.recomputeMatches()
-        previewTimer.restart()
+        previewPane.refresh()
         Qt.callLater(win.focusEditor)
     }
 
@@ -2080,6 +2080,13 @@ ApplicationWindow {
                     property string source: ""
                     property var styleMap: ({})
 
+                    // Shows the current document at once, so a tab switch, a freshly opened (even empty)
+                    // file or a flip from source never leaves the previous file's render on screen.
+                    function refresh() {
+                        previewTimer.stop()
+                        previewPane.source = win.showPreview ? editor.text : ""
+                    }
+
                     function refreshStyle() {
                         previewPane.styleMap = {
                             foreground: theme.foreground,
@@ -2115,7 +2122,7 @@ ApplicationWindow {
                         function onFontSizeChanged() { Qt.callLater(previewPane.refreshStyle) }
                     }
                     Component.onCompleted: refreshStyle()
-                    onVisibleChanged: if (visible) previewTimer.restart()
+                    onVisibleChanged: refresh()
 
                     Flickable {
                         id: previewFlick
