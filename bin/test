@@ -16,9 +16,3 @@ qmake6 "$ROOT/tests/singleinstance_tests.pro"
 make -j"$(nproc)"
 QT_QPA_PLATFORM=offscreen ./singleinstance_tests
 
-# The overview rail: scale steps, line <-> y, bookmark and match caches, drawing.
-mkdir -p "$ROOT/build/railtest"
-cd "$ROOT/build/railtest"
-qmake6 "$ROOT/tests/overviewrail_tests.pro"
-make -j"$(nproc)"
-QT_QPA_PLATFORM=offscreen ./overviewrail_tests

@@ -10,6 +10,9 @@
 
 namespace {
 constexpr int kTimeoutMs = 300;
+// The window on this workspace may be busy for a moment (a big paste, a save): wait for it rather
+// than opening a second window on the same workspace.
+constexpr int kAckTimeoutMs = 4000;
 
 QString hyprSocketPath()
 {
@@ -102,7 +105,7 @@ bool SingleInstance::forward(const QStringList &paths)
     if (!s.waitForBytesWritten(kTimeoutMs))
         return false;
     // Ack arrives only after the window accepted the paths.
-    if (!s.waitForReadyRead(kTimeoutMs) || s.read(1) != "1")
+    if (!s.waitForReadyRead(kAckTimeoutMs) || s.read(1) != "1")
         return false;
     s.disconnectFromServer();
 

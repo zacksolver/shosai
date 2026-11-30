@@ -27,7 +27,6 @@
 #include "linetools.h"
 #include "markdownrenderer.h"
 #include "markdownview.h"
-#include "overviewrail.h"
 #include "singleinstance.h"
 #include "syntaxhighlighter.h"
 #include "tabs.h"
@@ -493,6 +492,83 @@ private slots:
         QCOMPARE(doc.toPlainText(), QString("one\nthree"));
     }
 
+    void renamesTheFileOnDisk()
+    {
+        QTemporaryDir dir;
+        const QString a = write(dir, "a\n");
+        const QString taken = write(dir, "keep\n");
+        Backend backend;
+        backend.openFile(a);
+        QTRY_VERIFY(!backend.filePath().isEmpty() && !backend.busy());
+        QVERIFY(backend.renameFile("script.py"));
+        QVERIFY(!QFile::exists(a));
+        QCOMPARE(read(dir.filePath("script.py")), QByteArray("a\n"));
+        QCOMPARE(backend.fileName(), QString("script.py"));
+        QCOMPARE(backend.language(), QString("python"));          // follows the new extension
+        QVERIFY(backend.renameFile("script.py"));                  // same name: nothing to do
+        QVERIFY(!backend.renameFile(QFileInfo(taken).fileName())); // never replaces a file
+        QCOMPARE(read(taken), QByteArray("keep\n"));
+        QVERIFY(!backend.error().isEmpty());
+        QVERIFY(!backend.renameFile("sub/x.txt"));                 // stays in its folder
+        QVERIFY(!backend.renameFile("  "));
+        QVERIFY(QFile::exists(dir.filePath("script.py")));
+        Backend untitled;
+        untitled.newDocument();
+        QVERIFY(!untitled.renameFile("x.txt"));                    // no file yet: Save as
+    }
+
+    void autoSavesAfterAnEdit()
+    {
+        QTemporaryDir dir;
+        const QString a = write(dir, "one\n");
+        Backend backend;
+        backend.openFile(a);
+        QTRY_VERIFY(!backend.busy() && !backend.filePath().isEmpty());
+        backend.document()->setPlainText(backend.takeEditorText());
+        backend.markSaved();
+        backend.setAutoSave(true);
+        QTextCursor cursor(backend.document());
+        cursor.movePosition(QTextCursor::End);
+        cursor.insertText("two\n");
+        QVERIFY(backend.modified());
+        QCOMPARE(read(a), QByteArray("one\n"));                    // not on every key
+        QTRY_COMPARE_WITH_TIMEOUT(read(a), QByteArray("one\ntwo\n"), 4000);
+        QVERIFY(!backend.modified());
+
+        // A new tab's text gets a file from the provider; an empty one never makes a file.
+        Backend untitled;
+        untitled.newDocument();
+        const QString target = dir.filePath("New text file.txt");
+        untitled.setNewFilePathProvider([&] { return target; });
+        QVERIFY(untitled.saveNow());
+        QVERIFY(!QFile::exists(target));
+        QTextCursor(untitled.document()).insertText("hi");
+        QVERIFY(untitled.saveNow());
+        QCOMPARE(read(target), QByteArray("hi"));
+        QCOMPARE(untitled.filePath(), QFileInfo(target).absoluteFilePath());
+        QVERIFY(!untitled.modified());
+    }
+
+    void newFilesGoInTheOpenFilesFolder()
+    {
+        QTemporaryDir dir, other;
+        QDir(dir.path()).mkdir("sub");
+        const QString inSub = dir.filePath("sub/notes.txt");
+        { QFile f(inSub); QVERIFY(f.open(QIODevice::WriteOnly)); f.write("x\n"); }
+        Tabs tabs;
+        tabs.setDefaultFolder(other.path());
+        QCOMPARE(tabs.newFileFolder(), other.path());              // nothing open: the default folder
+        tabs.openPaths({inSub});
+        QCOMPARE(tabs.newFileFolder(), dir.filePath("sub"));
+        tabs.newFile();
+        QVERIFY(QFile::exists(dir.filePath("sub/New text file.txt")));
+        QCOMPARE(tabs.count(), 2);
+        tabs.newFile();                                            // the new file's folder is the same one
+        QVERIFY(QFile::exists(dir.filePath("sub/New text file 2.txt")));
+        QCOMPARE(Tabs::freeNewFilePath(dir.filePath("sub")), dir.filePath("sub/New text file 3.txt"));
+        QCOMPARE(read(inSub), QByteArray("x\n"));                 // nothing else touched
+    }
+
     void tabsOpenReuseAndClose()
     {
         QTemporaryDir dir;
@@ -550,7 +626,6 @@ private slots:
         qmlRegisterType<SyntaxHighlighter>("Shosai", 1, 0, "SyntaxHighlighter");
         qmlRegisterType<LineNumbers>("Shosai", 1, 0, "LineNumbers");
         qmlRegisterType<MarkdownView>("Shosai", 1, 0, "MarkdownView");
-        qmlRegisterType<OverviewRail>("Shosai", 1, 0, "OverviewRail");
         QCoreApplication::setOrganizationName("shosai-tests");
 
         QTemporaryDir themeDir;
@@ -560,10 +635,16 @@ private slots:
         QQmlApplicationEngine engine;
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("tabs", &tabs);
+        tabs.setDefaultFolder(dir.path());
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
         QVERIFY(window);
+        // The scripted edits below check unsaved states: autosave is off until its own part.
+        auto *prefs = window->findChild<QObject *>("prefs");
+        QVERIFY(prefs);
+        prefs->setProperty("autoSave", false);
+        QVERIFY(!tabs.autoSave());
         window->requestActivate();
         QVERIFY(QTest::qWaitForWindowActive(window));
 
@@ -571,6 +652,51 @@ private slots:
         auto editorNow = [window] { return window->property("editor").value<QQuickItem *>(); };
         QVERIFY(editorNow());
         auto text = [&] { return editorNow()->property("text").toString(); };
+
+        // Removed on request: the overview rail, the header's transparency and "?" buttons; they
+        // live in the Window menu now. Only the close button stays at the top right.
+        QVERIFY(!window->findChild<QQuickItem *>("overviewRail"));
+        QVERIFY(window->findChild<QObject *>("windowMenu"));
+
+        // Header menus open when the pointer rests on a title, follow it to the next title, stay
+        // open while it is on the menu, and close once it has left both.
+        {
+            prefs->setProperty("hoverMenus", true);
+            auto *fileTitle = window->findChild<QQuickItem *>("menuTitleFile");
+            auto *editTitle = window->findChild<QQuickItem *>("menuTitleEdit");
+            auto *fileMenu = window->findChild<QObject *>("fileMenu");
+            auto *editMenu = window->findChild<QObject *>("editMenu");
+            QVERIFY(fileTitle && editTitle && fileMenu && editMenu);
+            auto centre = [](QQuickItem *item) { return item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint(); };
+            QTest::mouseMove(window, QPoint(600, 400));
+            QTest::mouseMove(window, centre(fileTitle));
+            QTest::mouseMove(window, centre(fileTitle) + QPoint(3, 1));   // a hand never stops dead on arrival
+            QTRY_VERIFY(fileMenu->property("visible").toBool());
+            QVERIFY(editorNow()->hasActiveFocus());                    // typing still goes to the text
+            QTest::qWait(300);                                       // open animation
+            auto *menuItem = qobject_cast<QQuickItem *>(fileMenu->property("contentItem").value<QQuickItem *>());
+            QVERIFY(menuItem);
+            QTest::mouseMove(window, menuItem->mapToScene(QPointF(60, 20)).toPoint());   // onto "New"
+            QTest::qWait(600);
+            QVERIFY(fileMenu->property("visible").toBool());           // still open on its menu
+            shot(window, "hover-menu");
+            QTest::mouseMove(window, centre(fileTitle));
+            QTest::mouseMove(window, centre(editTitle));
+            QTest::mouseMove(window, centre(editTitle) + QPoint(3, 1));
+            QTRY_VERIFY(editMenu->property("visible").toBool());
+            QTRY_VERIFY(!fileMenu->property("visible").toBool());     // switched
+            QTest::mouseMove(window, QPoint(600, 400));                // away
+            QTRY_VERIFY_WITH_TIMEOUT(!editMenu->property("visible").toBool(), 2000);
+            // Off: resting on a title opens nothing.
+            prefs->setProperty("hoverMenus", false);
+            QTest::mouseMove(window, centre(fileTitle));
+            QTest::mouseMove(window, centre(fileTitle) + QPoint(3, 1));
+            QTest::qWait(400);
+            QVERIFY(!fileMenu->property("visible").toBool());
+            QTest::mouseMove(window, QPoint(600, 400));
+            prefs->setProperty("hoverMenus", true);
+            editorNow()->forceActiveFocus();
+        }
 
         // Typing into the untitled document.
         QTRY_VERIFY(editorNow()->hasActiveFocus());
@@ -657,6 +783,32 @@ private slots:
             QTRY_COMPARE(window->property("matches").toList().size(), 2);
             QTest::keyClick(window, Qt::Key_B, Qt::ControlModifier | Qt::ShiftModifier);
             QCOMPARE(window->property("bookmarkCount").toInt(), 2);
+            {   // The status message never draws over the readouts, even in a narrow window full of bookmark buttons.
+                const QSize was = window->size();
+                window->resize(700, was.height());           // half a laptop screen
+                QTRY_COMPARE(window->width(), 700);
+                backend.setStatusText(QStringLiteral("No new lines contain \"gmail\" and this message is long"));
+                QTest::qWait(50);
+                shot(window, "status-narrow");
+                auto *message = window->findChild<QQuickItem *>("statusMessage");
+                auto *readout = window->findChild<QQuickItem *>("lnColStatus");
+                QVERIFY(message && readout);
+                const qreal messageRight = message->mapToScene(QPointF(message->width(), 0)).x();
+                const qreal readoutLeft = readout->mapToScene(QPointF(0, 0)).x();
+                QVERIFY2(messageRight <= readoutLeft + 0.5, qPrintable(QString("message ends at %1, Ln/Col starts at %2").arg(messageRight).arg(readoutLeft)));
+                QVERIFY(readout->mapToScene(QPointF(0, 0)).x() >= 0);
+                auto *encoding = window->findChild<QQuickItem *>("encodingStatus");
+                QVERIFY(encoding);
+                QVERIFY(encoding->mapToScene(QPointF(encoding->width(), 0)).x() <= window->width() + 0.5);
+                // The bookmark actions sit on their own row, all on screen.
+                auto *bar = window->findChild<QQuickItem *>("bookmarkBar");
+                QVERIFY(bar && bar->isVisible());
+                auto *cut = window->findChild<QQuickItem *>("cutBookmarkedButton");
+                QVERIFY(cut);
+                QVERIFY(cut->mapToScene(QPointF(cut->width(), 0)).x() <= window->width());
+                QVERIFY(cut->mapToScene(QPointF(0, 0)).y() < encoding->mapToScene(QPointF(0, 0)).y());
+                window->resize(was);
+            }
             QCOMPARE(text(), original);                          // nothing replaced
             QVERIFY(!window->property("dirty").toBool());        // bookmarks are not edits
 
@@ -797,6 +949,15 @@ private slots:
         QVERIFY(preview);
         QTRY_VERIFY(preview->property("markdown").toString().contains("Title"));
         QVERIFY(preview->property("contentHeight").toReal() > 40);
+        // Source or preview, never both side by side: Ctrl+E switches between the two.
+        QVERIFY(window->property("showPreview").toBool());
+        QVERIFY(!window->property("showSource").toBool());
+        QTest::keyClick(window, Qt::Key_E, Qt::ControlModifier);
+        QVERIFY(window->property("showSource").toBool());
+        QVERIFY(!window->property("showPreview").toBool());
+        QTest::keyClick(window, Qt::Key_E, Qt::ControlModifier);
+        QVERIFY(window->property("showPreview").toBool());
+        QVERIFY(!window->property("showSource").toBool());
         editorNow()->property("textDocument").value<QQuickTextDocument *>()->setModified(false);
 
         // Tabs: each file in its own tab with its own text, unsaved state, undo and bookmarks.
@@ -864,14 +1025,90 @@ private slots:
             QCOMPARE(read(b), QByteArray("beta one\nbeta two\nbeta three\n"));   // file untouched
             QCOMPARE(text(), QString("alpha one\nalpha two\n"));
 
-            // Ctrl+T adds a blank tab; the next file opened replaces it instead of adding one.
+            // Ctrl+T makes a new file in the folder of the file on screen, and opens it.
             QTest::keyClick(window, Qt::Key_T, Qt::ControlModifier);
             QCOMPARE(tabs.count(), before + 2);
-            QCOMPARE(text(), QString());
+            const QString made = dir.filePath("New text file.txt");
+            QVERIFY(QFile::exists(made));
+            QCOMPARE(tabs.currentBackend()->filePath(), QFileInfo(made).absoluteFilePath());
+            QTRY_COMPARE(text(), QString());
             tabs.openPaths({b});
-            QCOMPARE(tabs.count(), before + 2);
+            QCOMPARE(tabs.count(), before + 3);
             QTRY_COMPARE(text(), QString("beta one\nbeta two\nbeta three\n"));
             shot(window, "tabs");
+
+            // Right-click a tab -> Rename: the file is renamed on disk and the tab follows it.
+            {
+                const int current = tabs.currentIndex();
+                auto *strip = window->findChild<QQuickItem *>("tabStrip");
+                QVERIFY(strip);
+                QQuickItem *cell = nullptr;
+                QMetaObject::invokeMethod(strip, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, cell), Q_ARG(int, current));
+                QVERIFY(cell);
+                QTest::mouseClick(window, Qt::RightButton, {}, cell->mapToScene(QPointF(30, cell->height() / 2)).toPoint());
+                QCOMPARE(window->property("tabMenuIndex").toInt(), current);
+                auto *renameItem = window->findChild<QObject *>("tabMenuRename");
+                QVERIFY(renameItem);
+                QTRY_VERIFY(renameItem->property("visible").toBool());
+                QTest::qWait(300);   // the menu's open animation
+                shot(window, "tab-menu");
+                auto *renameItemView = qobject_cast<QQuickItem *>(renameItem);
+                QVERIFY(renameItemView);
+                // The menu opens where the tab was clicked, not in a corner.
+                QVERIFY(qAbs(renameItemView->mapToScene(QPointF(0, 0)).y() - cell->mapToScene(QPointF(0, cell->height() / 2)).y()) < 40);
+                QTest::mouseClick(window, Qt::LeftButton, {},
+                                  renameItemView->mapToScene(QPointF(renameItemView->width() / 2, renameItemView->height() / 2)).toPoint());
+                QTRY_VERIFY(!renameItemView->isVisible());   // the menu closed
+                QCOMPARE(window->property("renameIndex").toInt(), current);
+                auto *field = window->findChild<QQuickItem *>("renameField");
+                QVERIFY(field);
+                QTRY_VERIFY(field->hasActiveFocus());
+                QCOMPARE(field->property("selectedText").toString(), QFileInfo(b).completeBaseName());
+                typeText(window, "renamed");                  // types over the name, keeps ".txt"
+                shot(window, "rename");
+                QTest::keyClick(window, Qt::Key_Return);
+                QCOMPARE(window->property("renameIndex").toInt(), -1);
+                const QString renamed = dir.filePath("renamed.txt");
+                QVERIFY(!QFile::exists(b));
+                QCOMPARE(read(renamed), QByteArray("beta one\nbeta two\nbeta three\n"));
+                QCOMPARE(tabs.currentBackend()->filePath(), QFileInfo(renamed).absoluteFilePath());
+                QCOMPARE(tabs.currentBackend()->fileName(), QString("renamed.txt"));
+
+                // Ctrl+R onto a name that exists: refused, said in the box, nothing touched.
+                QTest::keyClick(window, Qt::Key_R, Qt::ControlModifier);
+                QTRY_VERIFY(field->hasActiveFocus());
+                QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+                const QByteArray other = QFileInfo(a).fileName().toUtf8();
+                typeText(window, other.constData());
+                QTest::keyClick(window, Qt::Key_Return);
+                QCOMPARE(window->property("renameIndex").toInt(), current);   // still open
+                QVERIFY(!tabs.currentBackend()->error().isEmpty());
+                QVERIFY(QFile::exists(renamed));
+                QCOMPARE(read(a), QByteArray("alpha one\nalpha two\n"));
+                QTest::keyClick(window, Qt::Key_Escape);
+                QCOMPARE(window->property("renameIndex").toInt(), -1);
+            }
+
+            // Autosave: an edit is on disk a moment later, nothing to ask about when closing.
+            {
+                prefs->setProperty("autoSave", true);
+                QVERIFY(tabs.autoSave());
+                tabs.setCurrentIndex(tabs.indexOfPath(made));
+                QTRY_VERIFY(editorNow()->hasActiveFocus());
+                typeText(window, "saved by itself");
+                QVERIFY(window->property("dirty").toBool());
+                QTRY_COMPARE_WITH_TIMEOUT(read(made), QByteArray("saved by itself"), 4000);
+                QVERIFY(!window->property("dirty").toBool());
+                // Ctrl+W right after typing: saved first, closed without asking.
+                typeText(window, "!");
+                const int countBefore = tabs.count();
+                QTest::keyClick(window, Qt::Key_W, Qt::ControlModifier);
+                QVERIFY(!window->property("unsavedOpen").toBool());
+                QCOMPARE(tabs.count(), countBefore - 1);
+                QCOMPARE(read(made), QByteArray("saved by itself!"));
+                // + with no file open anywhere: the default folder (here the test's folder).
+                prefs->setProperty("autoSave", false);
+            }
 
             // A clean tab closes without asking; the last tab is replaced by a blank one.
             while (tabs.count() > 1)
@@ -897,6 +1134,7 @@ private slots:
         engine.load(QUrl("qrc:/Main.qml"));
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
         QVERIFY(window);
+        window->findChild<QObject *>("prefs")->setProperty("autoSave", false);   // timed by hand below
         window->requestActivate();
         QVERIFY(QTest::qWaitForWindowActive(window));
         // One editor per tab: always ask the window for the current one.
@@ -956,6 +1194,12 @@ private slots:
                 QTest::keyClick(window, Qt::Key_V, Qt::ControlModifier);
             });
             step("Ctrl+Z", 1500, [&] { QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier); });
+            // What autosave costs once you stop typing: the whole file written to disk.
+            typeText(window, "z");
+            bool savedNow = false;
+            step("autosave writes the whole file", 150, [&] { savedNow = tabs.currentBackend()->saveNow(); });
+            QVERIFY(savedNow);
+            QVERIFY(!tabs.currentBackend()->modified());
             step("switch to the other tab", 200, [&] { QTest::keyClick(window, Qt::Key_PageUp, Qt::ControlModifier); });
             step("switch back", 200, [&] { QTest::keyClick(window, Qt::Key_PageDown, Qt::ControlModifier); });
             tabs.currentBackend()->markSaved();

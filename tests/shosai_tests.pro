@@ -14,7 +14,6 @@ HEADERS += \
     ../src/linetools.h \
     ../src/markdownrenderer.h \
     ../src/markdownview.h \
-    ../src/overviewrail.h \
     ../src/portalfilepicker.h \
     ../src/syntaxhighlighter.h \
     ../src/singleinstance.h \
@@ -33,7 +32,6 @@ SOURCES += \
     ../src/linetools.cpp \
     ../src/markdownrenderer.cpp \
     ../src/markdownview.cpp \
-    ../src/overviewrail.cpp \
     ../src/portalfilepicker.cpp \
     ../src/syntaxhighlighter.cpp \
     ../src/singleinstance.cpp \

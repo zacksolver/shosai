@@ -3,7 +3,10 @@
 #include "backend.h"
 #include "syntaxhighlighter.h"
 
+#include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QStandardPaths>
 #include <QQuickTextDocument>
 #include <QTextDocument>
 #include <QTextOption>
@@ -20,6 +23,8 @@ Backend *Tabs::makeTab()
     auto *backend = new Backend(this);
     backend->syntaxHighlighter()->setTheme(m_theme);
     backend->syntaxHighlighter()->setVivid(m_vivid);
+    backend->setAutoSave(m_autoSave);
+    backend->setNewFilePathProvider([this] { return freeNewFilePath(newFileFolder()); });
     connect(backend, &Backend::fileChosen, this, [this](const QString &path) { openPaths({path}); });
     return backend;
 }
@@ -210,4 +215,68 @@ void Tabs::attach(QQuickTextDocument *view, QObject *tab) const
     backend->syntaxHighlighter()->setPlainDocument(nullptr);
     backend->syntaxHighlighter()->setPlainDocument(next);
     next->setModified(wasModified);
+}
+
+void Tabs::setAutoSave(bool on)
+{
+    if (m_autoSave == on)
+        return;
+    m_autoSave = on;
+    for (Backend *backend : m_tabs)
+        backend->setAutoSave(on);
+    emit autoSaveChanged();
+}
+
+QString Tabs::freeNewFilePath(const QString &folder)
+{
+    const QDir dir(folder);
+    QString path = dir.filePath(QStringLiteral("New text file.txt"));
+    for (int n = 2; QFileInfo::exists(path); ++n)
+        path = dir.filePath(QStringLiteral("New text file %1.txt").arg(n));
+    return path;
+}
+
+QString Tabs::newFileFolder() const
+{
+    // The current tab first, then the tabs nearest to it.
+    for (int step = 0; step < m_tabs.size(); ++step) {
+        for (int index : {m_current - step, m_current + step}) {
+            const Backend *tab = at(index);
+            if (tab && !tab->filePath().isEmpty()) {
+                const QString folder = QFileInfo(tab->filePath()).absolutePath();
+                if (QFileInfo(folder).isDir())
+                    return folder;
+            }
+        }
+    }
+    if (!m_defaultFolder.isEmpty() && QFileInfo(m_defaultFolder).isDir())
+        return m_defaultFolder;
+    QString documents = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    if (documents.isEmpty())
+        documents = QDir::homePath();
+    QDir().mkpath(documents);
+    return documents;
+}
+
+int Tabs::newFile()
+{
+    const QString folder = newFileFolder();
+    const QString path = freeNewFilePath(folder);
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
+        const int index = newTab();
+        currentBackend()->showError(tr("Cannot create a new file in %1: %2").arg(folder, file.errorString()));
+        return index;
+    }
+    file.close();
+    openPaths({path});
+    return m_current;
+}
+
+bool Tabs::saveAll()
+{
+    bool all = true;
+    for (Backend *backend : m_tabs)
+        all = backend->saveNow() && all;
+    return all;
 }

@@ -38,8 +38,9 @@ shosai --stats big.txt
 - **Every file in its own tab**, in a row under the menu bar. Each tab keeps its
   own undo history, bookmarks, cursor and scroll position; switching is instant
   even on an 8 MB file (each tab has its own editor, already laid out).
-- **Ctrl+T** (or Ctrl+N) new tab, **Ctrl+W** close tab (asks first if it has
-  unsaved changes), **Ctrl+Tab / Ctrl+PgDn** next, **Ctrl+Shift+Tab / Ctrl+PgUp**
+- **Ctrl+T** (or Ctrl+N, or **+**) creates "New text file.txt" ("… 2.txt", …) in
+  the folder of the file on screen and opens it; with no file open, in the folder
+  Shosai was started in from a terminal, else ~/Documents. **Ctrl+W** close tab, **Ctrl+Tab / Ctrl+PgDn** next, **Ctrl+Shift+Tab / Ctrl+PgUp**
   previous; a middle click on a tab closes it. Quitting asks about each unsaved tab.
 - **Opening a file from the file manager** while Shosai is open on the *same
   workspace* adds a tab to that window (several selected files: several tabs).
@@ -51,9 +52,8 @@ shosai --stats big.txt
 - Labels in Anybody (condensed), text in Azeret Mono; both are built in
   (SIL Open Font License, `src/fonts/*-OFL.txt`).
 - Every colour comes from the Omarchy theme and follows a theme switch live.
-- A scale down the right edge of the editor shows the whole file: line numbers,
-  bookmarks, find matches (in the theme's yellow), the selection and the part on
-  screen. Click or drag on it to jump.
+- Tabs show just the file name; right-click a tab (or Ctrl+R) to rename its file
+  on disk, and the tab follows the new name.
 
 ### Editing (files up to 8 MB, and new documents)
 
@@ -61,6 +61,10 @@ shosai --stats big.txt
   select all, and a right-click menu. Tab and Shift+Tab indent and outdent the
   selected lines; Enter keeps the indentation (and adds one after `:` in Python,
   or after `{`, `[`, `(`).
+- **Auto save** (on by default, *File → Auto save*): every edit is written to
+  its file a second after you stop typing (atomically, same encoding and line
+  endings), and before a tab or the window closes. Undo still goes back past it.
+  Text typed in a new untitled tab gets its own "New text file.txt".
 - **Save** with Ctrl+S, **Save as** with Ctrl+Shift+S (the desktop's own dialog).
   Line endings (LF or CRLF), a UTF-8 byte-order mark, and Latin-1 files are
   written back the way they were read. Closing, opening or starting a new
@@ -71,7 +75,7 @@ shosai --stats big.txt
   file name or the `#!` line; the language can be changed in the status bar.
   *View → Vivid syntax colours* switches between a high-contrast palette and the
   terminal colours of the Omarchy theme.
-- **Markdown preview**: source, side by side, or preview only (Ctrl+E). Headings
+- **Markdown preview**: source or preview (Ctrl+E switches). Headings
   are sized and coloured, code blocks and quotes sit on cards, tables get
   borders, links open in the browser.
 - **Find and replace** (Ctrl+F, Ctrl+H) with match count, case and whole-word
@@ -115,7 +119,11 @@ shosai --stats big.txt
 
 ### Look
 
-- **See-through background**: the ◐ button (or *View → Transparency…*) sets the
+- **Menus open on hover**: rest the pointer on File, Edit, Lines, View or Window
+  and its menu opens; slide to the next title and it switches; move away and it
+  closes. Typing keeps going to the text. Turn it off in *Window → Open menus on
+  hover* (a click always opens them).
+- **See-through background**: *Window → Background transparency…* sets the
   background opacity from 30% to 100%. Text and menus stay solid; Hyprland blurs
   what is behind the window when blur is on. The setting is remembered.
 - **Follows the Omarchy theme live**: accent, background, text, selection, and
@@ -126,7 +134,7 @@ shosai --stats big.txt
 
 | Key | Action |
 |---|---|
-| Ctrl+T / Ctrl+N / Ctrl+O | New tab / new tab / open a file (in a tab) |
+| Ctrl+T / Ctrl+N / Ctrl+O | New file in this folder (twice) / open a file (in a tab) |
 | Ctrl+W | Close the tab (asks first when it has unsaved changes) |
 | Ctrl+Tab, Ctrl+PgDn / Ctrl+Shift+Tab, Ctrl+PgUp | Next / previous tab |
 | Ctrl+S / Ctrl+Shift+S | Save / save as |
@@ -143,7 +151,8 @@ shosai --stats big.txt
 | Ctrl+Shift+A / Ctrl+Shift+E | Sort lines A→Z / Z→A |
 | Ctrl+Shift+L / Ctrl+Shift+K | Sort by length: shortest / longest first |
 | Ctrl+Shift+D | Remove duplicate lines |
-| Ctrl+E | Markdown: source / split / preview |
+| Ctrl+E | Markdown: source / preview |
+| Ctrl+R | Rename the current tab's file (also: right-click the tab) |
 | Alt+Z | Word wrap |
 | Ctrl+= / Ctrl+- / Ctrl+0 | Zoom in / out / reset |
 | Ctrl+B / Ctrl+Shift+B | Bookmark the current line / every line matching the search (large files: mark) |

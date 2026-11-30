@@ -6,6 +6,7 @@
 #include <QVariantMap>
 #include <QVector>
 
+#include <functional>
 #include <memory>
 
 class LineIndex;
@@ -14,6 +15,7 @@ class QTextDocument;
 class SyntaxHighlighter;
 class PortalFilePicker;
 class TextModel;
+class QTimer;
 
 // The app's state and its long-running work. Every operation on a huge file is
 // started here, reports progress, and can be cancelled.
@@ -53,6 +55,8 @@ class Backend : public QObject
     // Tabs: each Backend is one tab and owns the text document the editor shows while it is current
     // (its own undo history, bookmarks and unsaved state).
     Q_PROPERTY(bool modified READ modified NOTIFY modifiedChanged)
+    // Save by itself a second after the last edit (Tabs sets it for every tab).
+    Q_PROPERTY(bool autoSave READ autoSave WRITE setAutoSave NOTIFY autoSaveChanged)
     Q_PROPERTY(QVariantMap viewState READ viewState WRITE setViewState NOTIFY viewStateChanged)
     Q_PROPERTY(QObject *highlighter READ highlighter CONSTANT)
 
@@ -135,6 +139,18 @@ public:
     // Opens the desktop's save dialog; saveAsChosen(path) follows.
     Q_INVOKABLE void saveAs();
     Q_INVOKABLE void setLanguage(const QString &language);
+    // Renames the file on disk (same folder) and keeps the tab on it. False, with the reason in
+    // error(), when the name is empty or has a '/', a file of that name exists, the tab has no file
+    // yet (use saveAs), the tab is busy, or the rename fails.
+    Q_INVOKABLE bool renameFile(const QString &newName);
+    // Saves the editor's text now if it has unsaved changes. A tab with no file yet gets one from
+    // the new-file provider (an empty one is left alone). True when nothing is left unsaved.
+    Q_INVOKABLE bool saveNow();
+    bool autoSave() const { return m_autoSave; }
+    void setAutoSave(bool on);
+    // Where an untitled tab's text goes when it saves by itself (Tabs: a free name in the folder).
+    void setNewFilePathProvider(std::function<QString()> provider) { m_newFilePath = std::move(provider); }
+    void showError(const QString &message) { setError(message); }
     // LineTools::Operation on text; the editor applies the result as one undo step.
     Q_INVOKABLE QString transformLines(const QString &text, int operation) const;
     Q_INVOKABLE QString markdownHtml(const QString &text, const QVariantMap &style) const;
@@ -184,6 +200,7 @@ signals:
     void viewStateChanged();
     // The file picker chose a file; the tabs open it (in a new tab when this one is in use).
     void fileChosen(const QString &path);
+    void autoSaveChanged();
 
 private:
     void reloadIndex(const QString &message, bool clearMarks);
@@ -201,6 +218,9 @@ private:
     PortalFilePicker *m_picker = nullptr;
 
     QString m_path;
+    bool m_autoSave = false;
+    QTimer *m_autoSaveTimer = nullptr;
+    std::function<QString()> m_newFilePath;
     bool m_editMode = true;
     QString m_editorText;
     QString m_language = QStringLiteral("plain");

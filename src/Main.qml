@@ -2,7 +2,6 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
-import QtQuick.Shapes
 import QtCore
 import Shosai
 
@@ -43,11 +42,9 @@ ApplicationWindow {
     readonly property Item editor: editorView ? editorView.editorItem : noEditor
     readonly property Item lineNumbers: editorView ? editorView.lineNumbersItem : noLineNumbers
     readonly property Item scroller: editorView ? editorView.scrollerItem : noScroller
-    readonly property Item rail: editorView ? editorView.railItem : noRail
     TextArea { id: noEditor; visible: false; enabled: false }
     LineNumbers { id: noLineNumbers; visible: false }
     ScrollView { id: noScroller; visible: false }
-    OverviewRail { id: noRail; visible: false }
     property string monoFamily: "Azeret Mono"
     property string uiFamily: "Anybody"
     property int rowHeight: 22
@@ -65,6 +62,10 @@ ApplicationWindow {
     property bool selectLinesOpen: false
     property bool unsavedOpen: false
     property bool saveAsOpen: false
+    // The tab whose file the rename box is renaming (-1: closed).
+    property int renameIndex: -1
+    // The tab the right-click menu was opened on.
+    property int tabMenuIndex: -1
     property bool caseSensitive: false
     property bool wholeWord: false
     property bool forceClose: false
@@ -94,8 +95,9 @@ ApplicationWindow {
             && lineNumbers.lineOfPosition(editor.selectionStart) !== lineNumbers.lineOfPosition(editor.selectionEnd)
     }
     readonly property bool isMarkdown: backend.editMode && backend.language === "markdown"
-    readonly property bool showPreview: win.isMarkdown && prefs.mdView > 0
-    readonly property bool showSource: !win.isMarkdown || prefs.mdView < 2
+    // Markdown shows either its source or its preview, never both (a 1 saved by the old split view reads as preview).
+    readonly property bool showPreview: win.isMarkdown && prefs.mdView !== 0
+    readonly property bool showSource: !win.isMarkdown || prefs.mdView === 0
 
     // Secondary text: halfway between text and background, readable on any theme.
     readonly property color subtle: Qt.tint(theme.background, win.tint(theme.foreground, 0.55))
@@ -114,6 +116,7 @@ ApplicationWindow {
 
     Settings {
         id: prefs
+        objectName: "prefs"
         category: "view"
         property real opacity: 0.86
         property int fontSize: 14
@@ -121,9 +124,9 @@ ApplicationWindow {
         property bool lineNumbers: true
         property bool highlightLine: true
         property bool vivid: true
-        property int mdView: 1      // 0 source, 1 split, 2 preview
-        property real splitRatio: 0.5
-        property bool overview: true
+        property bool autoSave: true
+        property bool hoverMenus: true
+        property int mdView: 2      // 0 source, 2 preview (1 was the removed split view)
     }
 
     background: Rectangle {
@@ -223,7 +226,76 @@ ApplicationWindow {
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
-            onClicked: if (menuButton.menu) menuButton.menu.popup(menuButton, 0, menuButton.height + 4)
+            onClicked: win.openHeaderMenu(menuButton, false)
+            // Only a pointer that really moves on the title counts: Qt also sends hover events at the
+            // same spot when a window appears, or its content changes, under a pointer at rest.
+            property point last: Qt.point(-1, -1)
+            onEntered: last = Qt.point(mouseX, mouseY)
+            onPositionChanged: (mouse) => {
+                if (mouse.x === last.x && mouse.y === last.y)
+                    return
+                last = Qt.point(mouse.x, mouse.y)
+                if (prefs.hoverMenus)
+                    win.hoverHeaderMenu(menuButton)
+            }
+            onExited: if (prefs.hoverMenus) { menuOpenTimer.stop(); menuCloseTimer.restart() }
+        }
+        readonly property bool pointerOver: menuPointer.containsMouse
+    }
+
+    // The header menus (File … Window): a click opens one; with "Open menus on hover" resting the
+    // pointer on a title opens it, moving to another title switches, and leaving both the title and
+    // its menu closes it a moment later (time to cross the gap between them).
+    property Item headerMenuButton: null
+    property Item hoverCandidate: null
+    function openHeaderMenu(button, byHover) {
+        if (!button || !button.menu)
+            return
+        menuCloseTimer.stop()
+        menuOpenTimer.stop()
+        if (win.headerMenuButton && win.headerMenuButton !== button && win.headerMenuButton.menu.visible)
+            win.headerMenuButton.menu.close()
+        win.headerMenuButton = button
+        // A clicked menu takes the keyboard (arrows, Enter, Esc); a hovered one leaves it with the
+        // editor, so the pointer brushing the header never swallows what you type.
+        button.menu.focus = !byHover
+        if (!button.menu.visible) {
+            // Not modal: the other titles keep seeing the pointer while a menu is open.
+            button.menu.modal = false
+            button.menu.popup(button, 0, button.height + 4)
+        } else if (!byHover) {
+            button.menu.forceActiveFocus()
+        }
+    }
+    // The pointer moves on a title: with a menu already open, switch at once; else open after a short
+    // rest, so sweeping across the header to somewhere else opens nothing.
+    function hoverHeaderMenu(button) {
+        if (button.menu && button.menu.visible)
+            return
+        if (win.headerMenuButton && win.headerMenuButton.menu.visible) {
+            win.openHeaderMenu(button, true)
+            return
+        }
+        if (win.hoverCandidate !== button || !menuOpenTimer.running) {
+            win.hoverCandidate = button
+            menuOpenTimer.restart()
+        }
+    }
+    Timer {
+        id: menuOpenTimer
+        interval: 120
+        onTriggered: if (win.hoverCandidate && win.hoverCandidate.pointerOver) win.openHeaderMenu(win.hoverCandidate, true)
+    }
+    Timer {
+        id: menuCloseTimer
+        interval: 350
+        onTriggered: {
+            var button = win.headerMenuButton
+            if (!prefs.hoverMenus || !button || !button.menu.visible)
+                return
+            if (button.pointerOver || button.menu.pointerOver)
+                return
+            button.menu.close()
         }
     }
 
@@ -232,7 +304,13 @@ ApplicationWindow {
         implicitWidth: 300
         topPadding: 6
         bottomPadding: 6
+        // The pointer is on the menu (its items included): a hover-opened menu stays open.
+        property int hoveredItems: 0
+        readonly property bool pointerOver: menuHover.hovered || hoveredItems > 0
+        onClosed: hoveredItems = 0
+        onPointerOverChanged: if (!pointerOver && prefs.hoverMenus && win.headerMenuButton && win.headerMenuButton.menu === nmenu) menuCloseTimer.restart()
         background: Rectangle {
+            HoverHandler { id: menuHover }
             implicitWidth: 300
             color: win.popupColor
             radius: Math.min(8, theme.radius)
@@ -245,6 +323,9 @@ ApplicationWindow {
     component NMenuItem: MenuItem {
         id: item
         property string hint: ""
+        // Tells its menu the pointer is on it (a hover-opened menu stays open; see NMenu.pointerOver).
+        onHoveredChanged: if (item.menu && item.menu.hoveredItems !== undefined)
+            item.menu.hoveredItems = Math.max(0, item.menu.hoveredItems + (hovered ? 1 : -1))
         implicitHeight: 32
         leftPadding: 10
         rightPadding: 12
@@ -265,6 +346,7 @@ ApplicationWindow {
                 elide: Text.ElideRight
                 font.family: win.monoFamily
                 font.pixelSize: 13
+                font.features: { "liga": 0, "calt": 0 }   // "file" stays four letters
             }
             Text {
                 text: item.subMenu ? "›" : item.hint
@@ -384,6 +466,19 @@ ApplicationWindow {
         }
     }
 
+    // Rename a tab's file on disk. A tab with no file yet gets Save as instead (there is nothing to rename).
+    function renameTab(index) {
+        var tab = tabs.items[index]
+        if (!tab)
+            return
+        if (tab.filePath.length === 0) {
+            tabs.currentIndex = index
+            win.saveAs()
+            return
+        }
+        win.renameIndex = index
+    }
+
     function saveAs() {
         if (!backend.editMode)
             return
@@ -402,7 +497,8 @@ ApplicationWindow {
     }
 
     // Files open in tabs: a new tab, unless the file is open already or this tab is blank.
-    function newDocument() { tabs.newTab() }
+    // A new file: "New text file.txt" in the folder of the file on screen (src/tabs.h newFile).
+    function newDocument() { tabs.newFile() }
     function openPicker() { backend.openWithPicker() }
     function openPath(path) { tabs.openPaths([path]) }
 
@@ -432,7 +528,7 @@ ApplicationWindow {
         var tab = tabs.items[index]
         if (!tab)
             return
-        if (!tab.modified) {
+        if (!tab.modified || (prefs.autoSave && tab.saveNow())) {
             tabs.closeTab(index)
             return
         }
@@ -768,7 +864,6 @@ ApplicationWindow {
     function refreshBookmarks() {
         win.bookmarkCount = backend.bookmarkCount(editor.textDocument)
         lineNumbers.refresh()
-        rail.refresh()
     }
 
     // One line changes: adjust the count instead of recounting a long file.
@@ -777,7 +872,6 @@ ApplicationWindow {
             return
         win.bookmarkCount += backend.toggleBookmark(editor.textDocument, line) ? 1 : -1
         lineNumbers.refresh()
-        rail.scheduleRefresh()
     }
 
     function copySelection(cut) {
@@ -955,6 +1049,7 @@ ApplicationWindow {
 
     Shortcut { sequences: ["Ctrl+N", "Ctrl+T"]; onActivated: win.newDocument() }
     Shortcut { sequence: "Ctrl+W"; onActivated: win.closeTab(tabs.currentIndex) }
+    Shortcut { sequence: "Ctrl+R"; onActivated: win.renameTab(tabs.currentIndex) }
     Shortcut { sequences: ["Ctrl+Tab", "Ctrl+PgDown"]; onActivated: win.cycleTab(1) }
     Shortcut { sequences: ["Ctrl+Shift+Tab", "Ctrl+Backtab", "Ctrl+PgUp"]; onActivated: win.cycleTab(-1) }
     Shortcut { sequence: "Ctrl+O"; onActivated: win.openPicker() }
@@ -976,7 +1071,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Shift+L"; onActivated: win.lineOperation(2) }
     Shortcut { sequence: "Ctrl+Shift+K"; onActivated: win.lineOperation(3) }
     Shortcut { sequence: "Ctrl+Shift+D"; onActivated: win.lineOperation(4) }
-    Shortcut { sequence: "Ctrl+E"; enabled: win.isMarkdown; onActivated: prefs.mdView = (prefs.mdView + 1) % 3 }
+    Shortcut { sequence: "Ctrl+E"; enabled: win.isMarkdown; onActivated: prefs.mdView = prefs.mdView === 0 ? 2 : 0 }
     Shortcut { sequence: "Alt+Z"; onActivated: prefs.wrap = !prefs.wrap }
     Shortcut { sequences: ["Ctrl+=", "Ctrl++"]; onActivated: win.zoom(1) }
     Shortcut { sequence: "Ctrl+-"; onActivated: win.zoom(-1) }
@@ -997,7 +1092,8 @@ ApplicationWindow {
     Shortcut {
         sequence: "Escape"
         onActivated: {
-            if (win.unsavedOpen || win.helpOpen || win.goToOpen || win.selectLinesOpen || win.confirmCutOpen || win.saveAsOpen) {
+            if (win.unsavedOpen || win.helpOpen || win.goToOpen || win.selectLinesOpen || win.confirmCutOpen || win.saveAsOpen || win.renameIndex >= 0) {
+                win.renameIndex = -1
                 win.unsavedOpen = false
                 win.helpOpen = false
                 win.goToOpen = false
@@ -1022,6 +1118,8 @@ ApplicationWindow {
     onClosing: (close) => {
         if (win.forceClose)
             return
+        if (prefs.autoSave)
+            tabs.saveAll()        // a tab that could not be saved still asks below
         var index = tabs.firstModified()
         if (index < 0)
             return
@@ -1053,6 +1151,8 @@ ApplicationWindow {
         NSeparator {}
         NMenuItem { text: qsTr("Save"); hint: "Ctrl+S"; enabled: backend.editMode; onTriggered: win.save() }
         NMenuItem { text: qsTr("Save as…"); hint: "Ctrl+Shift+S"; enabled: backend.editMode; onTriggered: win.saveAs() }
+        NMenuItem { text: qsTr("Rename file…"); hint: "Ctrl+R"; onTriggered: win.renameTab(tabs.currentIndex) }
+        NMenuItem { objectName: "autoSaveItem"; text: qsTr("Auto save"); checkable: true; checked: prefs.autoSave; onTriggered: prefs.autoSave = !prefs.autoSave }
         NSeparator {}
         NMenuItem { text: qsTr("Quit"); hint: "Ctrl+Q"; onTriggered: win.close() }
     }
@@ -1113,9 +1213,8 @@ ApplicationWindow {
         id: viewMenu
         objectName: "viewMenu"
         implicitWidth: 320
-        NMenuItem { text: qsTr("Markdown: source only"); checkable: true; checked: prefs.mdView === 0; enabled: win.isMarkdown; onTriggered: prefs.mdView = 0 }
-        NMenuItem { text: qsTr("Markdown: side by side"); checkable: true; checked: prefs.mdView === 1; enabled: win.isMarkdown; hint: "Ctrl+E"; onTriggered: prefs.mdView = 1 }
-        NMenuItem { text: qsTr("Markdown: preview only"); checkable: true; checked: prefs.mdView === 2; enabled: win.isMarkdown; onTriggered: prefs.mdView = 2 }
+        NMenuItem { text: qsTr("Markdown: source"); checkable: true; checked: win.isMarkdown && win.showSource; enabled: win.isMarkdown; hint: "Ctrl+E"; onTriggered: prefs.mdView = 0 }
+        NMenuItem { text: qsTr("Markdown: preview"); checkable: true; checked: win.showPreview; enabled: win.isMarkdown; hint: "Ctrl+E"; onTriggered: prefs.mdView = 2 }
         NSeparator {}
         NMenuItem { text: qsTr("Word wrap"); hint: "Alt+Z"; checkable: true; checked: prefs.wrap; onTriggered: prefs.wrap = !prefs.wrap }
         NMenuItem { text: qsTr("Line numbers"); checkable: true; checked: prefs.lineNumbers; onTriggered: prefs.lineNumbers = !prefs.lineNumbers }
@@ -1125,8 +1224,26 @@ ApplicationWindow {
         NMenuItem { text: qsTr("Zoom in"); hint: "Ctrl+="; onTriggered: win.zoom(1) }
         NMenuItem { text: qsTr("Zoom out"); hint: "Ctrl+-"; onTriggered: win.zoom(-1) }
         NMenuItem { text: qsTr("Reset zoom"); hint: "Ctrl+0"; onTriggered: win.zoom(0) }
+    }
+
+    // Next to View: the see-through background and the list of shortcuts (they used to be header buttons).
+    NMenu {
+        id: windowMenu
+        objectName: "windowMenu"
+        implicitWidth: 300
+        NMenuItem { text: qsTr("Background transparency…"); onTriggered: opacityPopup.open() }
+        NMenuItem { text: qsTr("Keyboard shortcuts"); hint: "F1"; onTriggered: win.helpOpen = true }
         NSeparator {}
-        NMenuItem { text: qsTr("Transparency…"); onTriggered: opacityPopup.open() }
+        NMenuItem { objectName: "hoverMenusItem"; text: qsTr("Open menus on hover"); checkable: true; checked: prefs.hoverMenus; onTriggered: prefs.hoverMenus = !prefs.hoverMenus }
+    }
+
+    // Right-click on a tab.
+    NMenu {
+        id: tabMenu
+        objectName: "tabMenu"
+        implicitWidth: 240
+        NMenuItem { objectName: "tabMenuRename"; text: qsTr("Rename file…"); hint: "Ctrl+R"; onTriggered: win.renameTab(win.tabMenuIndex) }
+        NMenuItem { text: qsTr("Close tab"); hint: "Ctrl+W"; onTriggered: win.closeTab(win.tabMenuIndex) }
     }
 
     NMenu {
@@ -1175,8 +1292,8 @@ ApplicationWindow {
     Popup {
         id: opacityPopup
         objectName: "opacityPopup"
-        x: win.width - width - 12
-        y: 4
+        x: 12
+        y: 50
         width: 300
         padding: 16
         background: Rectangle {
@@ -1252,10 +1369,11 @@ ApplicationWindow {
                 anchors.rightMargin: 8
                 spacing: 2
 
-                MenuButton { label: qsTr("File"); menu: fileMenu }
-                MenuButton { label: qsTr("Edit"); menu: editMenu }
-                MenuButton { label: qsTr("Lines"); menu: linesMenu }
-                MenuButton { label: qsTr("View"); menu: viewMenu }
+                MenuButton { objectName: "menuTitleFile"; label: qsTr("File"); menu: fileMenu }
+                MenuButton { objectName: "menuTitleEdit"; label: qsTr("Edit"); menu: editMenu }
+                MenuButton { objectName: "menuTitleLines"; label: qsTr("Lines"); menu: linesMenu }
+                MenuButton { objectName: "menuTitleView"; label: qsTr("View"); menu: viewMenu }
+                MenuButton { objectName: "menuTitleWindow"; label: qsTr("Window"); menu: windowMenu }
 
                 Item { Layout.fillWidth: true }
 
@@ -1264,14 +1382,14 @@ ApplicationWindow {
                     visible: win.isMarkdown
                     spacing: 0
                     Repeater {
-                        model: [qsTr("Source"), qsTr("Split"), qsTr("Preview")]
+                        model: [qsTr("Source"), qsTr("Preview")]
                         FlatButton {
                             required property int index
                             required property string modelData
                             label: modelData
-                            toggled: prefs.mdView === index
+                            toggled: index === 0 ? win.showSource : win.showPreview
                             tip: qsTr("Ctrl+E switches views")
-                            onClicked: prefs.mdView = index
+                            onClicked: prefs.mdView = index === 0 ? 0 : 2
                         }
                     }
                 }
@@ -1288,38 +1406,6 @@ ApplicationWindow {
                 }
 
 
-                FlatButton {
-                    implicitWidth: 32
-                    tip: qsTr("Background transparency")
-                    onClicked: opacityPopup.open()
-                    // Half-filled disc: the see-through background.
-                    Rectangle {
-                        anchors.centerIn: parent
-                        width: 14; height: 14; radius: 7
-                        color: "transparent"
-                        border.width: 2
-                        border.color: theme.foreground
-                    }
-                    Shape {
-                        anchors.centerIn: parent
-                        width: 14; height: 14
-                        preferredRendererType: Shape.CurveRenderer
-                        ShapePath {
-                            strokeWidth: 0
-                            strokeColor: "transparent"
-                            fillColor: theme.foreground
-                            startX: 7; startY: 0
-                            PathArc { x: 7; y: 14; radiusX: 7; radiusY: 7 }
-                            PathLine { x: 7; y: 0 }
-                        }
-                    }
-                }
-                FlatButton {
-                    implicitWidth: 32
-                    label: "?"
-                    tip: qsTr("Shortcuts (F1)")
-                    onClicked: win.helpOpen = true
-                }
                 // Close the window (same as Ctrl+Q: asks about unsaved tabs first).
                 Rectangle {
                     id: closeWindowButton
@@ -1414,10 +1500,14 @@ ApplicationWindow {
                             id: tabMouse
                             anchors.fill: parent
                             hoverEnabled: true
-                            acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+                            acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
                             onClicked: (mouse) => {
                                 if (mouse.button === Qt.MiddleButton)
                                     win.closeTab(tabCell.index)
+                                else if (mouse.button === Qt.RightButton) {
+                                    win.tabMenuIndex = tabCell.index
+                                    tabMenu.popup(tabCell, mouse.x, mouse.y)
+                                }
                                 else
                                     tabs.currentIndex = tabCell.index
                             }
@@ -1447,13 +1537,6 @@ ApplicationWindow {
                                 elide: Text.ElideMiddle
                                 font.pixelSize: 15
                                 font.weight: tabCell.current ? Font.Bold : Font.Normal
-                            }
-                            Text {
-                                visible: tabCell.current
-                                text: tabCell.modelData.editMode ? tabCell.modelData.languageName : qsTr("read-only")
-                                color: win.subtle
-                                font.family: win.monoFamily
-                                font.pixelSize: 13
                             }
                             // Close (Ctrl+W); always there on the current tab, on hover for the others.
                             Rectangle {
@@ -1498,7 +1581,7 @@ ApplicationWindow {
                     }
                     ToolTip.visible: newTabMouse.containsMouse
                     ToolTip.delay: 600
-                    ToolTip.text: qsTr("New tab (Ctrl+T)")
+                    ToolTip.text: qsTr("New file in this folder (Ctrl+T)")
                 }
 
                 Item { Layout.fillWidth: true }
@@ -1743,7 +1826,7 @@ ApplicationWindow {
                     id: editorPane
                     visible: backend.editMode && win.showSource
                     x: 0
-                    width: win.showPreview ? Math.round(contentArea.width * prefs.splitRatio) : contentArea.width
+                    width: contentArea.width
                     height: contentArea.height
 
                     // One editor per tab, kept alive: switching tabs shows an editor that is already laid
@@ -1760,7 +1843,6 @@ ApplicationWindow {
                             readonly property Item editorItem: editor
                             readonly property Item lineNumbersItem: lineNumbers
                             readonly property Item scrollerItem: scroller
-                            readonly property Item railItem: rail
                             property string indent: "    "
                             // One past the last line on screen (the end of the file when it is shorter).
                             function lastShownLine(h) {
@@ -1779,7 +1861,6 @@ ApplicationWindow {
                                 // They connected to the editor's first (empty) document; point them at the tab's.
                                 lineNumbers.document = null
                                 lineNumbers.document = editor.textDocument
-                                rail.refresh()
                             }
 
                             // A file was read into this tab: show it from the top.
@@ -1836,45 +1917,10 @@ ApplicationWindow {
                                 }
                             }
 
-                            // Readout's scale: the whole file down the right edge (src/overviewrail.h).
-                            OverviewRail {
-                                id: rail
-                                objectName: "overviewRail"
-                                visible: prefs.overview
-                                width: visible ? 80 : 0
-                                anchors.right: parent.right
-                                anchors.top: parent.top
-                                anchors.bottom: parent.bottom
-                                document: editor.textDocument
-                                // Only the tab on screen, and only while the find bar is open.
-                                matchPositions: view.isCurrent && win.findOpen ? win.matches : []
-                                firstVisibleLine: Math.max(0, lineNumbers.lineAtY(0))
-                                lastVisibleLine: view.lastShownLine(rail.height)
-                                selectionFirstLine: win.hasSelection ? lineNumbers.lineOfPosition(editor.selectionStart) : -1
-                                selectionLastLine: win.hasSelection ? lineNumbers.lineOfPosition(Math.max(editor.selectionStart, editor.selectionEnd - 1)) : -1
-                                color: win.subtle
-                                accentColor: theme.accent
-                                matchColor: win.matchColor
-                                inkColor: theme.foreground
-                                backgroundColor: win.panelColor
-                                lineColor: win.lineColor
-                                font.family: win.uiFamily
-                                font.pixelSize: 13
-                                onJumpRequested: (line) => win.scrollToLine(line)
-                                // lineAtY reads the scroll position; re-read it when the view moves.
-                                Connections {
-                                    target: scroller.contentItem
-                                    function onContentYChanged() {
-                                        rail.firstVisibleLine = Math.max(0, lineNumbers.lineAtY(0))
-                                        rail.lastVisibleLine = view.lastShownLine(rail.height)
-                                    }
-                                }
-                            }
-
                             ScrollView {
                                 id: scroller
                                 anchors.left: gutter.right
-                                anchors.right: rail.left
+                                anchors.right: parent.right
                                 anchors.top: parent.top
                                 anchors.bottom: parent.bottom
                                 ScrollBar.horizontal.policy: prefs.wrap ? ScrollBar.AlwaysOff : ScrollBar.AsNeeded
@@ -2020,42 +2066,15 @@ ApplicationWindow {
                     }
                     Binding { target: tabs; property: "theme"; value: win.themeRef }
                     Binding { target: tabs; property: "vivid"; value: prefs.vivid }
-                }
-
-                // Split handle between source and preview
-                Rectangle {
-                    visible: win.showPreview && win.showSource
-                    x: editorPane.width - 3
-                    width: 6
-                    height: contentArea.height
-                    color: splitMouse.containsMouse || splitMouse.pressed ? win.tint(theme.accent, 0.5) : "transparent"
-                    z: 5
-                    Rectangle {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        width: 1
-                        height: parent.height
-                        color: theme.lighterBackground
-                    }
-                    MouseArea {
-                        id: splitMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.SplitHCursor
-                        onPositionChanged: (mouse) => {
-                            if (!pressed)
-                                return
-                            var p = mapToItem(contentArea, mouse.x, mouse.y)
-                            prefs.splitRatio = Math.max(0.2, Math.min(0.8, p.x / contentArea.width))
-                        }
-                    }
+                    Binding { target: tabs; property: "autoSave"; value: prefs.autoSave }
                 }
 
                 // ───────── markdown preview ─────────
                 Item {
                     id: previewPane
                     visible: win.showPreview
-                    x: win.showSource ? editorPane.width : 0
-                    width: contentArea.width - x
+                    x: 0
+                    width: contentArea.width
                     height: contentArea.height
 
                     property string source: ""
@@ -2389,6 +2408,82 @@ ApplicationWindow {
             }
         }
 
+        // Bookmarks: the count and what to do with the lines, on their own row above the status bar,
+        // so a narrow (half-screen) window never squeezes them into the readouts.
+        Rectangle {
+            objectName: "bookmarkBar"
+            visible: backend.editMode && win.bookmarkCount > 0
+            Layout.fillWidth: true
+            Layout.preferredHeight: visible ? 38 : 0
+            color: win.panelColor
+            clip: true
+
+            Rectangle { width: parent.width; height: 1; color: win.lineColor }
+
+            Flickable {
+                anchors.fill: parent
+                anchors.topMargin: 1
+                anchors.leftMargin: 12
+                contentWidth: bookmarkRow.implicitWidth
+                contentHeight: height
+                interactive: contentWidth > width
+                boundsBehavior: Flickable.StopAtBounds
+                flickableDirection: Flickable.HorizontalFlick
+
+                RowLayout {
+                    id: bookmarkRow
+                    height: parent.height
+                    spacing: 0
+                    // Editor bookmarks: the count, then the actions
+                    Text {
+                        text: win.bookmarkCount === 1 ? qsTr("1 bookmarked")
+                                  : qsTr("%1 bookmarked").arg(win.bookmarkCount.toLocaleString(Qt.locale("en_US"), "f", 0))
+                        color: theme.accent
+                        font.pixelSize: 14
+                        font.weight: Font.Bold
+                        Layout.rightMargin: 8
+                    }
+                    FlatButton {
+                        objectName: "removeBookmarkedButton"
+                        implicitHeight: 28
+                        Layout.rightMargin: 4
+                        label: qsTr("Remove lines")
+                        tip: qsTr("Delete every bookmarked line (Ctrl+Z undoes it)")
+                        onClicked: win.removeBookmarked(true)
+                    }
+                    FlatButton {
+                        implicitHeight: 28
+                        Layout.rightMargin: 4
+                        label: qsTr("Keep only these")
+                        tip: qsTr("Delete every line that is NOT bookmarked (Ctrl+Z undoes it)")
+                        onClicked: win.removeBookmarked(false)
+                    }
+                    FlatButton {
+                        objectName: "cutBookmarkedButton"
+                        implicitHeight: 28
+                        Layout.rightMargin: 4
+                        label: qsTr("Cut")
+                        tip: qsTr("Copy the bookmarked lines, then remove them (Ctrl+Shift+X; Ctrl+Z undoes it)")
+                        onClicked: win.cutBookmarked()
+                    }
+                    FlatButton {
+                        implicitHeight: 28
+                        Layout.rightMargin: 4
+                        label: qsTr("Copy")
+                        tip: qsTr("Copy the bookmarked lines")
+                        onClicked: backend.copyBookmarkedLines(editor.textDocument)
+                    }
+                    FlatButton {
+                        implicitHeight: 28
+                        Layout.rightMargin: 4
+                        label: qsTr("Clear")
+                        tip: qsTr("Remove the bookmarks, keep the lines")
+                        onClicked: win.clearBookmarks()
+                    }
+                }
+            }
+        }
+
         // Status bar: the message, then readout cells
         Rectangle {
             Layout.fillWidth: true
@@ -2417,7 +2512,11 @@ ApplicationWindow {
                     color: theme.danger
                 }
                 Text {
+                    objectName: "statusMessage"
                     Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.preferredWidth: 0
+                    clip: true
                     Layout.rightMargin: 12
                     text: backend.error.length > 0 ? backend.error : backend.status
                     color: backend.error.length > 0 ? theme.danger : win.subtle
@@ -2432,6 +2531,7 @@ ApplicationWindow {
                     label: win.selectionLength.toLocaleString(Qt.locale("en_US"), "f", 0)
                 }
                 StatusItem {
+                    objectName: "lnColStatus"
                     visible: backend.editMode
                     clickable: true
                     name: qsTr("Ln")
@@ -2458,6 +2558,7 @@ ApplicationWindow {
                     label: win.indentUnit === "\t" ? qsTr("Tabs") : String(win.indentUnit.length)
                 }
                 StatusItem {
+                    objectName: "encodingStatus"
                     visible: backend.editMode
                     label: backend.encoding + " · " + backend.lineEnding
                 }
@@ -2467,61 +2568,6 @@ ApplicationWindow {
                     name: qsTr("Zoom")
                     label: Math.round(prefs.fontSize / 14 * 100) + "%"
                     onClicked: win.zoom(0)
-                }
-
-                // Editor bookmarks: the count, then the actions
-                Rectangle { visible: backend.editMode && win.bookmarkCount > 0; Layout.preferredWidth: 1; Layout.fillHeight: true; color: win.lineColor }
-                Text {
-                    visible: backend.editMode && win.bookmarkCount > 0
-                    text: win.bookmarkCount === 1 ? qsTr("1 bookmarked")
-                                                  : qsTr("%1 bookmarked").arg(win.bookmarkCount.toLocaleString(Qt.locale("en_US"), "f", 0))
-                    color: theme.accent
-                    font.pixelSize: 14
-                    font.weight: Font.Bold
-                    Layout.leftMargin: 12
-                    Layout.rightMargin: 8
-                }
-                FlatButton {
-                    objectName: "removeBookmarkedButton"
-                    visible: backend.editMode && win.bookmarkCount > 0
-                    implicitHeight: 28
-                    Layout.rightMargin: 4
-                    label: qsTr("Remove lines")
-                    tip: qsTr("Delete every bookmarked line (Ctrl+Z undoes it)")
-                    onClicked: win.removeBookmarked(true)
-                }
-                FlatButton {
-                    visible: backend.editMode && win.bookmarkCount > 0
-                    implicitHeight: 28
-                    Layout.rightMargin: 4
-                    label: qsTr("Keep only these")
-                    tip: qsTr("Delete every line that is NOT bookmarked (Ctrl+Z undoes it)")
-                    onClicked: win.removeBookmarked(false)
-                }
-                FlatButton {
-                    objectName: "cutBookmarkedButton"
-                    visible: backend.editMode && win.bookmarkCount > 0
-                    implicitHeight: 28
-                    Layout.rightMargin: 4
-                    label: qsTr("Cut")
-                    tip: qsTr("Copy the bookmarked lines, then remove them (Ctrl+Shift+X; Ctrl+Z undoes it)")
-                    onClicked: win.cutBookmarked()
-                }
-                FlatButton {
-                    visible: backend.editMode && win.bookmarkCount > 0
-                    implicitHeight: 28
-                    Layout.rightMargin: 4
-                    label: qsTr("Copy")
-                    tip: qsTr("Copy the bookmarked lines")
-                    onClicked: backend.copyBookmarkedLines(editor.textDocument)
-                }
-                FlatButton {
-                    visible: backend.editMode && win.bookmarkCount > 0
-                    implicitHeight: 28
-                    Layout.rightMargin: 4
-                    label: qsTr("Clear")
-                    tip: qsTr("Remove the bookmarks, keep the lines")
-                    onClicked: win.clearBookmarks()
                 }
 
                 // Large-file marks
@@ -2769,6 +2815,77 @@ ApplicationWindow {
         }
     }
 
+    // Rename the file of a tab (right-click a tab, or Ctrl+R): renamed on disk, the tab follows it.
+    ModalBox {
+        id: renameDialog
+        objectName: "renameDialog"
+        readonly property var tab: win.renameIndex >= 0 ? tabs.items[win.renameIndex] : null
+        visible: win.renameIndex >= 0
+        z: 12
+        boxWidth: 440
+        boxHeight: 170
+        onDismissed: { win.renameIndex = -1; win.focusEditor() }
+        onVisibleChanged: if (visible && tab) {
+            var name = tab.fileName
+            renameField.text = name
+            renameError.text = ""
+            renameField.forceActiveFocus()
+            // Select the name without its extension, ready to type over.
+            var dot = name.lastIndexOf(".")
+            renameField.select(0, dot > 0 ? dot : name.length)
+        }
+
+        function accept() {
+            if (!tab)
+                return
+            if (tab.renameFile(renameField.text)) {
+                win.renameIndex = -1
+                win.focusEditor()
+            } else {
+                renameError.text = tab.error
+            }
+        }
+
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 18
+            spacing: 10
+
+            Text {
+                text: qsTr("Rename file")
+                color: theme.foreground
+                font.pixelSize: 14
+            }
+
+            TextField {
+                id: renameField
+                objectName: "renameField"
+                Layout.fillWidth: true
+                font.family: win.monoFamily
+                font.pixelSize: 14
+                color: theme.foreground
+                selectByMouse: true
+                onAccepted: renameDialog.accept()
+            }
+
+            Text {
+                id: renameError
+                Layout.fillWidth: true
+                text: ""
+                visible: text.length > 0
+                color: theme.danger
+                font.pixelSize: 13
+                elide: Text.ElideRight
+            }
+            Text {
+                visible: !renameError.visible
+                text: qsTr("Enter renames it in its folder · Esc cancels")
+                color: win.subtle
+                font.pixelSize: 13
+            }
+        }
+    }
+
     // Go to line
     ModalBox {
         visible: win.goToOpen
@@ -2929,8 +3046,9 @@ ApplicationWindow {
 
                 Repeater {
                     model: [
-                        ["Ctrl+N / Ctrl+T", qsTr("New tab")],
+                        ["Ctrl+N / Ctrl+T", qsTr("New file, in the folder of the one open")],
                         ["Ctrl+W", qsTr("Close tab")],
+                        ["Ctrl+R", qsTr("Rename the file (or right-click its tab)")],
                         ["Ctrl+Tab / Ctrl+PgDn", qsTr("Next / previous tab")],
                         ["Ctrl+O", qsTr("Open a file")],
                         ["Ctrl+S", qsTr("Save")],
@@ -2951,7 +3069,7 @@ ApplicationWindow {
                         ["Ctrl+Shift+L", qsTr("Shortest line first")],
                         ["Ctrl+Shift+K", qsTr("Longest line first")],
                         ["Ctrl+Shift+D", qsTr("Remove duplicates")],
-                        ["Ctrl+E", qsTr("Markdown source / split / preview")],
+                        ["Ctrl+E", qsTr("Markdown source / preview")],
                         ["Alt+Z", qsTr("Word wrap")],
                         ["Ctrl+= / − / 0", qsTr("Zoom")],
                         ["Ctrl+B / Ctrl+Shift+B", qsTr("Bookmark line / all matches")],

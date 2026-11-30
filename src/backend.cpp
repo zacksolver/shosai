@@ -21,6 +21,7 @@
 #include <QQuickTextDocument>
 #include <QSaveFile>
 #include <QTextBlock>
+#include <QTimer>
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QStringDecoder>
@@ -95,6 +96,18 @@ Backend::Backend(QObject *parent)
     m_model = new TextModel(this);
     m_document = new QTextDocument(this);
     connect(m_document, &QTextDocument::modificationChanged, this, &Backend::modifiedChanged);
+    // Autosave: every edit pushes the save a second further out, so typing never waits on the disk.
+    m_autoSaveTimer = new QTimer(this);
+    m_autoSaveTimer->setSingleShot(true);
+    m_autoSaveTimer->setInterval(1000);
+    connect(m_document, &QTextDocument::contentsChanged, this, [this] {
+        if (m_autoSave && m_editMode)
+            m_autoSaveTimer->start();
+    });
+    connect(m_autoSaveTimer, &QTimer::timeout, this, [this] {
+        if (m_autoSave)
+            saveNow();
+    });
     m_highlighter = new SyntaxHighlighter(this);
     m_highlighter->setPlainDocument(m_document);
     connect(this, &Backend::languageChanged, this, [this] { m_highlighter->setLanguage(m_language); });
@@ -1060,4 +1073,89 @@ QVariantList Backend::lineRangeSpan(QQuickTextDocument *document, int from, int 
 int Backend::nextBookmark(QQuickTextDocument *document, int line, bool forward) const
 {
     return Bookmarks::next(docOf(document), line, forward);
+}
+
+bool Backend::renameFile(const QString &newName)
+{
+    const QString name = newName.trimmed();
+    if (m_path.isEmpty()) {
+        setError(tr("This tab has no file yet; save it first."));
+        return false;
+    }
+    if (m_busy) {
+        setError(tr("Wait for the current task to finish before renaming."));
+        return false;
+    }
+    if (name.isEmpty() || name == QLatin1String(".") || name == QLatin1String("..")
+        || name.contains(QLatin1Char('/')) || name.contains(QChar(0))) {
+        setError(tr("\"%1\" is not a file name.").arg(name));
+        return false;
+    }
+    const QFileInfo old(m_path);
+    const QString target = old.absoluteDir().filePath(name);
+    if (target == m_path)
+        return true;
+    // A file of that name is never replaced (a case-only change of the same file is fine).
+    const QFileInfo existing(target);
+    if (existing.exists() && existing.canonicalFilePath() != old.canonicalFilePath()) {
+        setError(tr("%1 already exists in this folder.").arg(name));
+        return false;
+    }
+    if (!old.exists()) {
+        setError(tr("%1 is no longer on disk; use Save as.").arg(old.fileName()));
+        return false;
+    }
+    QFile file(m_path);
+    if (!file.rename(target)) {
+        setError(tr("Cannot rename %1: %2").arg(old.fileName(), file.errorString()));
+        return false;
+    }
+
+    m_path = QFileInfo(target).absoluteFilePath();
+    if (m_editMode) {
+        const QString detected = SyntaxHighlighter::languageFor(m_path, m_document->firstBlock().text().left(200));
+        if (detected != m_language) {
+            m_language = detected;
+            emit languageChanged();
+        }
+    }
+    setError({});
+    emit fileChanged();
+    setStatus(tr("Renamed %1 to %2").arg(old.fileName(), name));
+    return true;
+}
+
+void Backend::setAutoSave(bool on)
+{
+    if (m_autoSave == on)
+        return;
+    m_autoSave = on;
+    if (on && modified())
+        m_autoSaveTimer->start();
+    else if (!on)
+        m_autoSaveTimer->stop();
+    emit autoSaveChanged();
+}
+
+bool Backend::saveNow()
+{
+    m_autoSaveTimer->stop();
+    if (!m_editMode || !m_document->isModified())
+        return true;
+    if (m_busy)
+        return false;
+    QString path = m_path;
+    if (path.isEmpty()) {
+        if (m_document->isEmpty())
+            return true;                          // nothing typed: no file for it
+        path = m_newFilePath ? m_newFilePath() : QString();
+        if (path.isEmpty()) {
+            setError(tr("No folder to save this new file in; use Save as."));
+            return false;
+        }
+    }
+    if (!saveTextTo(path, m_document->toPlainText()))
+        return false;                             // the reason is in error(); it stays unsaved
+    m_document->setModified(false);
+    return true;
 }

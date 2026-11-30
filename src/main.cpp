@@ -1,6 +1,7 @@
 // shosai — a text editor with syntax colours and a Markdown preview, which also
 // reads and reshapes text files too large for an editor to open.
 
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -23,7 +24,6 @@
 #include "lineindex.h"
 #include "linenumbers.h"
 #include "markdownview.h"
-#include "overviewrail.h"
 #include "syntaxhighlighter.h"
 #include "theme.h"
 #include "translator.h"
@@ -129,13 +129,15 @@ int main(int argc, char *argv[])
     qmlRegisterType<SyntaxHighlighter>("Shosai", 1, 0, "SyntaxHighlighter");
     qmlRegisterType<LineNumbers>("Shosai", 1, 0, "LineNumbers");
     qmlRegisterType<MarkdownView>("Shosai", 1, 0, "MarkdownView");
-    qmlRegisterType<OverviewRail>("Shosai", 1, 0, "OverviewRail");
 
     Translator translator;
     app.installTranslator(&translator);
 
     Theme theme;
     Tabs tabs;
+    // Started from a terminal in a folder: new files go there. From the launcher (home or /): ~/Documents.
+    if (QDir::currentPath() != QDir::homePath() && QDir::currentPath() != QDir::rootPath())
+        tabs.setDefaultFolder(QDir::currentPath());
 
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);

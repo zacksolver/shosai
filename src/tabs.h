@@ -20,6 +20,8 @@ class Tabs : public QAbstractListModel
     // Colours for every tab's syntax highlighter (each tab keeps its own, already coloured).
     Q_PROPERTY(QObject *theme READ theme WRITE setTheme NOTIFY themeChanged)
     Q_PROPERTY(bool vivid READ vivid WRITE setVivid NOTIFY vividChanged)
+    // Every tab saves by itself a second after the last edit.
+    Q_PROPERTY(bool autoSave READ autoSave WRITE setAutoSave NOTIFY autoSaveChanged)
 
 public:
     enum Roles { TabRole = Qt::UserRole + 1 };
@@ -40,6 +42,21 @@ public:
     void setTheme(QObject *theme);
     bool vivid() const { return m_vivid; }
     void setVivid(bool vivid);
+    bool autoSave() const { return m_autoSave; }
+    void setAutoSave(bool on);
+    // Where new files go when no open tab has a file (main: the folder Shosai was started in).
+    void setDefaultFolder(const QString &folder) { m_defaultFolder = folder; }
+
+    // "New text file.txt", else "New text file 2.txt", "... 3.txt": the first name not taken in folder.
+    static QString freeNewFilePath(const QString &folder);
+    // The folder new files go in: the current tab's file's folder, else the nearest tab with a file,
+    // else the default folder, else ~/Documents.
+    Q_INVOKABLE QString newFileFolder() const;
+    // Creates an empty "New text file.txt" in newFileFolder() and opens it (in the current tab when
+    // that one is blank). When the file cannot be created: an untitled tab saying why. Returns its index.
+    Q_INVOKABLE int newFile();
+    // Saves every tab with unsaved changes; true when none is left unsaved.
+    Q_INVOKABLE bool saveAll();
 
     // A new untitled tab after the current one; it becomes current. Returns its index.
     Q_INVOKABLE int newTab();
@@ -60,6 +77,7 @@ signals:
     void currentChanged();
     void themeChanged();
     void vividChanged();
+    void autoSaveChanged();
 
 private:
     Backend *makeTab();
@@ -69,4 +87,6 @@ private:
     int m_current = -1;
     QObject *m_theme = nullptr;
     bool m_vivid = true;
+    bool m_autoSave = false;
+    QString m_defaultFolder;
 };
