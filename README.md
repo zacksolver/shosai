@@ -50,5 +50,5 @@ Then open it from the app launcher or run `shosai file.txt`.
 
 ## License
 
-MIT. The bundled fonts, Anybody and Azeret Mono, are under the SIL Open Font
-License.
+MIT. Third-party code and the bundled fonts are listed in
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
