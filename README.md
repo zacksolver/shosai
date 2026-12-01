@@ -6,8 +6,6 @@ opens in a read-only large-file view that reads an 11 GB file with 400 million
 lines in 13 seconds and 71 MB of memory, and can sort it, remove its
 duplicates, and find and mark lines across the whole thing.
 
-![Shosai showing a 5,000,000 line file](screenshot.png)
-
 ## Why it can hold a 20 GB file
 
 The file is never loaded. On open, one sequential pass records a checkpoint
