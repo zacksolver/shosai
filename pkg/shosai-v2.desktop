@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Shosai V2
+Comment=Edit text and code, even files with millions of lines (Rust rewrite of Shosai)
+Exec=shosai-v2 %F
+Icon=shosai-v2
+Terminal=false
+Categories=Utility;TextEditor;
+MimeType=text/plain;text/markdown;text/x-python;text/x-shellscript;text/x-csrc;text/x-chdr;text/x-c++src;text/x-c++hdr;text/javascript;application/json;application/x-yaml;application/toml;text/css;text/html;application/xml;text/x-diff;
+StartupWMClass=shosai-v2

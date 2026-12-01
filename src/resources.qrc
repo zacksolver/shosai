@@ -1,8 +1,0 @@
-<RCC>
-    <qresource prefix="/">
-        <file alias="Main.qml">Main.qml</file>
-        <file alias="i18n/en.json">i18n/en.json</file>
-        <file alias="fonts/Anybody.ttf">fonts/Anybody.ttf</file>
-        <file alias="fonts/AzeretMono.ttf">fonts/AzeretMono.ttf</file>
-    </qresource>
-</RCC>

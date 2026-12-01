@@ -1,6 +1,6 @@
 # Third-party notices
 
-The theme watcher (`src/theme.cpp`) and the translator (`src/translator.cpp`) follow
+The theme watcher (`src/theme.rs`) follows
 [Omacut](https://github.com/omacom/omacut) and [Monologue](https://github.com/omacom/monologue),
 which are under this license:
 

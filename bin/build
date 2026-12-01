@@ -1,11 +1,7 @@
 #!/bin/sh
+# Release build: target/release/shosai-v2
 set -eu
-
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
-mkdir -p "$ROOT/build"
-cd "$ROOT/build"
-
-qmake6 "$ROOT/shosai.pro"
-make -j"$(nproc)"
-
-echo "Built $ROOT/build/shosai"
+cd "$ROOT"
+cargo build --release
+echo "Built $ROOT/target/release/shosai-v2"

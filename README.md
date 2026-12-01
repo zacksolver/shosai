@@ -1,54 +1,49 @@
-# Shosai
+# Shosai V2
 
-A text editor for [Omarchy](https://omarchy.org) that opens files other editors
-can't. Small files open as normal editable text. Big ones, even 20 GB, open in a
-read-only view where you can still search, sort, remove duplicates and cut lines.
+Shosai rewritten in Rust. Same editor, same keys, same Omarchy look, but built on a
+rope buffer that only draws the lines on screen, so big files stay fast **and editable**.
 
-![Shosai](docs/demo.gif)
-
-## Features
-
-- Tabs, with one window per workspace
-- Syntax colours for about 25 languages
-- Markdown preview (Ctrl+E)
-- Find and replace, and bookmarks on every line that matches a search
-- Line tools: sort, sort by length, remove duplicates, reverse, keep or cut the
-  bookmarked lines
-- Auto save; line endings and encoding are kept as they were
-- Follows your Omarchy theme live, with an optional see-through background
-- Built for the keyboard: F1 lists every shortcut
-
-## Big files
-
-Files over 8 MB open read-only. Shosai never loads the whole file: it saves a
-checkpoint every megabyte and reads only the part on screen. Sorting runs on
-disk, so it works at any size, and the original is kept as `<file>.bak`.
-
-| File | Lines | Open | Memory |
+| File | Lines | Before (Qt Shosai) | Shosai V2 |
 |---|---|---|---|
-| 127 MB | 5,000,000 | 0.05 s | 72 MB |
-| 11 GB | 400,000,000 | 13.3 s | 71 MB |
+| 17 MB | 400,000 | opened read-only (over 8 MB) | editable; opens in 0.03 s, 58 MB memory |
+| 17 MB | 400,000 | — | typing at line 200,000: ~1 ms per key, worst frame 13 ms |
+| 301 MB | 7,200,000 | read-only view | read-only view; indexed in 0.18 s, 13 MB memory |
 
-## Install
+Files up to **256 MB** open in the editor. Bigger ones (or binary files) open in the
+read-only view, where search, sort, remove duplicates and cut lines still work on disk
+(the original is kept as `<file>.bak`).
 
-You need Qt 6 (`qt6-base`, `qt6-declarative`).
+## Build, test, install
+
+You need Rust (`rustup`, stable).
 
 ```sh
-bin/build
-bin/install    # into ~/.local, no sudo
+bin/build      # target/release/shosai-v2
+bin/test       # unit tests + keyboard-driven window tests (headless)
+bin/shot out.png file.txt   # screenshot of the real window
+bin/install    # into ~/.local only, no sudo; does not touch the Qt Shosai
+bin/uninstall
 ```
 
-Then open it from the app launcher or run `shosai file.txt`.
-`bin/uninstall` removes it and `bin/test` runs the tests.
+Run `shosai-v2 file…`. A second launch on the same Hyprland workspace hands its files to
+the window already there. `shosai-v2 --stats <file>` prints open time and memory as JSON.
 
-## Limits
+## What changed from Shosai (Qt)
 
-- Typing slows down past about 80,000 lines, because Qt recounts every line on
-  each change.
-- Text is read as UTF-8, or as Latin-1 if it isn't valid UTF-8.
-- The large-file view tops out at about 2.1 billion lines.
+- Editable limit 8 MB → 256 MB; syntax colours up to 64 M characters (worked out
+  incrementally, only as far as you scroll).
+- Sort / dedupe / cut on huge files keep CRLF line endings (the Qt app wrote LF).
+- Search in Latin-1 huge files finds accented text.
+- Settings live in `~/.config/shosai-v2/settings.json`.
+
+## Not ported yet
+
+- Menus open on click, not on hover.
+- Translations (the Qt app shipped English only).
+- Word wrap breaks lines by character cells; very wide characters (CJK) can drift a little.
+- Bold in syntax colours shows as colour only (the mono font has one weight).
 
 ## License
 
-MIT. Third-party code and the bundled fonts are listed in
-[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+MIT. Fonts and borrowed code are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Built with egui/eframe, ropey, egui_commonmark, rfd (MIT/Apache-2.0).

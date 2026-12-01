@@ -1,18 +1,7 @@
 #!/bin/sh
+# Unit tests + keyboard-driven window tests (headless), in release mode so the timing checks mean something.
 set -eu
-
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
-mkdir -p "$ROOT/build/tests"
-cd "$ROOT/build/tests"
-
-qmake6 "$ROOT/tests/shosai_tests.pro"
-make -j"$(nproc)"
-QT_QPA_PLATFORM=offscreen ./shosai_tests
-
-# One window per workspace: picking the window from Hyprland's client list, and the hand-over.
-mkdir -p "$ROOT/build/sitest"
-cd "$ROOT/build/sitest"
-qmake6 "$ROOT/tests/singleinstance_tests.pro"
-make -j"$(nproc)"
-QT_QPA_PLATFORM=offscreen ./singleinstance_tests
-
+cd "$ROOT"
+cargo test --release -- --nocapture "$@" 2>&1 | grep -vE '^\s*$' | grep -E 'test result|FAILED|panicked|typing|frame|wrap on|^test ' || true
+cargo test --release --quiet "$@" >/dev/null 2>&1 && echo "SUMMARY: all tests passed" || { echo "SUMMARY: tests FAILED"; exit 1; }
