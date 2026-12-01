@@ -906,6 +906,20 @@ private slots:
                 QCOMPARE(selected(), QString("l2\nl3\nl4\n"));
                 QVERIFY(backend.status().startsWith("Selected 3 lines (2 to 4)"));
                 shot(window, "click-select-lines");
+                // The gutter highlights exactly the selected lines' numbers (2 to 4, not 5,
+                // where the selection's end sits at the start of the line).
+                QCOMPARE(gutter->property("selectedFirstLine").toInt(), 1);
+                QCOMPARE(gutter->property("selectedLastLine").toInt(), 3);
+                {
+                    const QImage img = window->grabWindow();
+                    auto at = [&](int line) {
+                        const QPoint p = inGutter(line);
+                        return img.pixelColor(gutter->mapToScene(QPointF(4, 0)).toPoint().x(), p.y());
+                    };
+                    QVERIFY(at(3) != at(1));
+                    QCOMPARE(at(2), at(4));
+                    QCOMPARE(at(1), at(5));
+                }
 
                 click(Qt::ControlModifier, inText(4));
                 click(Qt::ShiftModifier, inText(1));
@@ -915,6 +929,7 @@ private slots:
 
                 // A plain click drops the mark: Shift+click then extends from the cursor as usual.
                 click({}, inText(1));
+                QCOMPARE(gutter->property("selectedFirstLine").toInt(), -1);   // no selection, no band
                 QCOMPARE(window->property("lineAnchor").toInt(), -1);
                 click(Qt::ShiftModifier, inText(3));
                 QCOMPARE(selected(), QString("1\nl2\nl"));

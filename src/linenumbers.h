@@ -25,6 +25,13 @@ class LineNumbers : public QQuickPaintedItem
     Q_PROPERTY(int currentLine READ currentLine NOTIFY cursorChanged)
     Q_PROPERTY(int currentColumn READ currentColumn NOTIFY cursorChanged)
     Q_PROPERTY(int lineCount READ lineCount NOTIFY lineCountChanged)
+    // The editor's selection: the numbers of the lines it covers are drawn on a band of selectionColor.
+    Q_PROPERTY(int selectionStart READ selectionStart WRITE setSelectionStart NOTIFY selectionChanged)
+    Q_PROPERTY(int selectionEnd READ selectionEnd WRITE setSelectionEnd NOTIFY selectionChanged)
+    Q_PROPERTY(QColor selectionColor READ selectionColor WRITE setSelectionColor NOTIFY colorChanged)
+    // 0-based first and last highlighted line; -1 when nothing is selected.
+    Q_PROPERTY(int selectedFirstLine READ selectedFirstLine NOTIFY selectionChanged)
+    Q_PROPERTY(int selectedLastLine READ selectedLastLine NOTIFY selectionChanged)
 
 public:
     explicit LineNumbers(QQuickItem *parent = nullptr);
@@ -48,6 +55,14 @@ public:
     int lineCount() const { return m_lineCount; }
     QColor markerColor() const { return m_markerColor; }
     void setMarkerColor(const QColor &color);
+    int selectionStart() const { return m_selectionStart; }
+    void setSelectionStart(int position);
+    int selectionEnd() const { return m_selectionEnd; }
+    void setSelectionEnd(int position);
+    QColor selectionColor() const { return m_selectionColor; }
+    void setSelectionColor(const QColor &color);
+    int selectedFirstLine() const { return m_selectedFirst; }
+    int selectedLastLine() const { return m_selectedLast; }
 
     // The 0-based line drawn at y (gutter coordinates), for clicking a bookmark on or off.
     Q_INVOKABLE int lineAtY(qreal y) const;
@@ -69,10 +84,12 @@ signals:
     void colorChanged();
     void cursorChanged();
     void lineCountChanged();
+    void selectionChanged();
 
 private:
     void updateCursor();
     void updateLineCount();
+    void updateSelection();
     QTextDocument *textDocument() const;
 
     QPointer<QQuickTextDocument> m_quickDocument;
@@ -87,4 +104,9 @@ private:
     int m_currentLine = 0;
     int m_currentColumn = 0;
     int m_lineCount = 1;
+    int m_selectionStart = 0;
+    int m_selectionEnd = 0;
+    QColor m_selectionColor = QColor(255, 255, 0, 80);
+    int m_selectedFirst = -1;
+    int m_selectedLast = -1;
 };

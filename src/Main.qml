@@ -1954,6 +1954,9 @@ ApplicationWindow {
                                     currentColor: theme.foreground
                                     markerColor: theme.accent
                                     cursorPosition: editor.cursorPosition
+                                    selectionStart: editor.selectionStart
+                                    selectionEnd: editor.selectionEnd
+                                    selectionColor: editor.selectionColor
                                 }
 
                                 Rectangle {
