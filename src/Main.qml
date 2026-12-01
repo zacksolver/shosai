@@ -60,6 +60,8 @@ ApplicationWindow {
     property bool confirmCutOpen: false
     property bool goToOpen: false
     property bool selectLinesOpen: false
+    // The line a Ctrl+click marked (0-based); a Shift+click then selects from it to the clicked line. -1: none.
+    property int lineAnchor: -1
     property bool unsavedOpen: false
     property bool saveAsOpen: false
     // The tab whose file the rename box is renaming (-1: closed).
@@ -543,7 +545,7 @@ ApplicationWindow {
 
     Connections {
         target: tabs
-        function onCurrentChanged() { win.showCurrentTab() }
+        function onCurrentChanged() { win.lineAnchor = -1; win.showCurrentTab() }
     }
     onIndentUnitChanged: if (win.editorView) win.editorView.indent = win.indentUnit
     onEditorViewChanged: win.showCurrentTab()
@@ -755,19 +757,47 @@ ApplicationWindow {
     }
 
     // Selects whole lines from..to (1-based, either order). Returns an error text, or "" when done.
-    function selectLines(from, to) {
+    function selectLines(from, to) { return win.selectLineSpan(from, to, false) }
+
+    // byClick: the mouse picked "to", so the cursor ends on that line and the view stays where it is.
+    function selectLineSpan(from, to, byClick) {
         var span = backend.lineRangeSpan(editor.textDocument, from, to)
         if (span.length !== 2)
             return qsTr("Use line numbers from 1 to %1.").arg(lineNumbers.lineCount.toLocaleString(Qt.locale("en_US"), "f", 0))
-        // The cursor ends on the first line, so the top of the selection is what scrolls into view.
-        editor.cursorPosition = span[1]
-        editor.moveCursorSelection(span[0], TextEdit.SelectCharacters)
+        if (byClick && to >= from) {
+            editor.cursorPosition = span[0]
+            editor.moveCursorSelection(span[1], TextEdit.SelectCharacters)
+        } else {
+            // The cursor ends on the first line, so the top of the selection is what scrolls into view.
+            editor.cursorPosition = span[1]
+            editor.moveCursorSelection(span[0], TextEdit.SelectCharacters)
+        }
         editor.forceActiveFocus()
-        win.centerCursor()
+        if (!byClick)
+            win.centerCursor()
         var count = Math.abs(to - from) + 1
         backend.setStatusText(count === 1 ? qsTr("Selected line %1.").arg(Math.min(from, to))
                                           : qsTr("Selected %1 lines (%2 to %3).").arg(count).arg(Math.min(from, to)).arg(Math.max(from, to)))
         return ""
+    }
+
+    // Ctrl+click: remember the line a following Shift+click selects from.
+    function markLineAnchor(line) {
+        if (line < 0)
+            return
+        win.lineAnchor = line
+        backend.setStatusText(qsTr("Line %1 marked. Shift+click another line to select every line in between.").arg(line + 1))
+    }
+
+    // Shift+click after a Ctrl+click: select whole lines from the marked line to this one.
+    function selectToLineAnchor(line) {
+        if (win.lineAnchor < 0 || line < 0)
+            return
+        if (win.lineAnchor >= lineNumbers.lineCount) {
+            win.lineAnchor = -1
+            return
+        }
+        win.selectLineSpan(win.lineAnchor + 1, line + 1, true)
     }
 
     // Scrolls so the line sits in the middle of the editor, without moving the cursor.
@@ -1888,11 +1918,28 @@ ApplicationWindow {
                                 height: parent.height
                                 color: win.panelColor
 
-                                // A click in the gutter bookmarks that line.
+                                // A click in the gutter bookmarks that line; Ctrl+click marks it and a
+                                // later Shift+click selects every line from the marked one to there.
                                 MouseArea {
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: (mouse) => win.toggleBookmark(lineNumbers.lineAtY(mouse.y))
+                                    onClicked: (mouse) => {
+                                        var line = lineNumbers.lineAtY(mouse.y)
+                                        if ((mouse.modifiers & Qt.ControlModifier) && (mouse.modifiers & Qt.ShiftModifier)) {
+                                            win.lineAnchor = win.lineAnchor >= 0 ? win.lineAnchor : lineNumbers.currentLine
+                                            win.selectToLineAnchor(line)
+                                        } else if (mouse.modifiers & Qt.ControlModifier) {
+                                            editor.cursorPosition = lineNumbers.positionOfLine(line)
+                                            editor.forceActiveFocus()
+                                            win.markLineAnchor(line)
+                                        } else if (mouse.modifiers & Qt.ShiftModifier) {
+                                            if (win.lineAnchor < 0)
+                                                win.markLineAnchor(lineNumbers.currentLine)
+                                            win.selectToLineAnchor(line)
+                                        } else {
+                                            win.toggleBookmark(line)
+                                        }
+                                    }
                                 }
 
                                 LineNumbers {
@@ -2015,6 +2062,7 @@ ApplicationWindow {
                                     onContentWidthChanged: if (win.findOpen) visibleMatchTimer.restart()
 
                                     onTextChanged: {
+                                        win.lineAnchor = -1
                                         if (win.bookmarkCount > 0)
                                             bookmarkTimer.restart()
                                         if (win.showPreview)
@@ -2026,6 +2074,38 @@ ApplicationWindow {
                                     TapHandler {
                                         acceptedButtons: Qt.RightButton
                                         onTapped: contextMenu.popup()
+                                    }
+
+                                    // Ctrl+click marks a line; Shift+click then selects whole lines from it to
+                                    // the clicked one (without a mark, Shift+click extends as usual).
+                                    TapHandler {
+                                        acceptedModifiers: Qt.ControlModifier
+                                        onTapped: (point) => win.markLineAnchor(lineNumbers.lineOfPosition(editor.positionAt(point.position.x, point.position.y)))
+                                    }
+                                    TapHandler {
+                                        acceptedModifiers: Qt.ShiftModifier
+                                        // After the text box's own release handling, which would set its partial selection back.
+                                        onTapped: (point) => {
+                                            var line = lineNumbers.lineOfPosition(editor.positionAt(point.position.x, point.position.y))
+                                            Qt.callLater(win.selectToLineAnchor, line)
+                                        }
+                                    }
+                                    // Ctrl+Shift+click: whole lines from the cursor's line to the clicked one, in one
+                                    // click. Clicking again re-aims from the same first line.
+                                    TapHandler {
+                                        property int fromLine: -1
+                                        acceptedModifiers: Qt.ControlModifier | Qt.ShiftModifier
+                                        // Read on press, before the text box moves the cursor.
+                                        onPressedChanged: if (pressed) fromLine = win.lineAnchor >= 0 ? win.lineAnchor : lineNumbers.currentLine
+                                        onTapped: (point) => {
+                                            var line = lineNumbers.lineOfPosition(editor.positionAt(point.position.x, point.position.y))
+                                            win.lineAnchor = fromLine
+                                            Qt.callLater(win.selectToLineAnchor, line)
+                                        }
+                                    }
+                                    TapHandler {
+                                        acceptedModifiers: Qt.NoModifier
+                                        onTapped: win.lineAnchor = -1
                                     }
                                 }
 
@@ -3067,6 +3147,8 @@ ApplicationWindow {
                         ["Enter / F3", qsTr("Next match")],
                         ["Ctrl+G", qsTr("Go to line")],
                         ["Ctrl+Shift+G", qsTr("Select lines N to M")],
+                        ["Ctrl+Shift+click", qsTr("Select every line from the cursor's line to the clicked one")],
+                        ["Ctrl+click, Shift+click", qsTr("Select every line between two clicks")],
                         ["Ctrl+/", qsTr("Toggle comment")],
                         ["Ctrl+D", qsTr("Duplicate line")],
                         ["Alt+↑ / Alt+↓", qsTr("Move line")],

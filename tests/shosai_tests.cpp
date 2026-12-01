@@ -15,6 +15,7 @@
 #include <QQuickStyle>
 #include <QQuickTextDocument>
 #include <QQuickWindow>
+#include <QStyleHints>
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QtQml>
@@ -874,6 +875,79 @@ private slots:
             QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
             QCOMPARE(text(), QString("l1\nl2\nl3\nl4\nl5"));
 
+            // Ctrl+click a line, Shift+click another: every whole line in between is selected,
+            // in either direction, in the text or in the line-number gutter.
+            {
+                auto *ed = editorNow();
+                auto *gutter = window->property("lineNumbers").value<QQuickItem *>();   // fills the gutter
+                QVERIFY(gutter);
+                auto lineRect = [&](int line) {      // 1-based line of "l1\nl2\nl3\nl4\nl5"
+                    QRectF r;
+                    QMetaObject::invokeMethod(ed, "positionToRectangle", Q_RETURN_ARG(QRectF, r), Q_ARG(int, 3 * (line - 1) + 1));
+                    return r;
+                };
+                auto inText = [&](int line) {
+                    const QRectF r = lineRect(line);
+                    return ed->mapToScene(QPointF(r.x() + 2, r.center().y())).toPoint();
+                };
+                auto inGutter = [&](int line) {
+                    const QPointF p = ed->mapToItem(gutter, QPointF(0, lineRect(line).center().y()));
+                    return gutter->mapToScene(QPointF(gutter->width() / 2, p.y())).toPoint();
+                };
+                auto click = [&](Qt::KeyboardModifiers mods, QPoint at) {
+                    QTest::mouseClick(window, Qt::LeftButton, mods, at);
+                    QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 20);
+                };
+                auto selected = [&] { return ed->property("selectedText").toString().replace(QChar(0x2029), '\n'); };
+
+                click(Qt::ControlModifier, inText(2));
+                QVERIFY(backend.status().startsWith("Line 2 marked"));
+                click(Qt::ShiftModifier, inText(4));
+                QCOMPARE(selected(), QString("l2\nl3\nl4\n"));
+                QVERIFY(backend.status().startsWith("Selected 3 lines (2 to 4)"));
+                shot(window, "click-select-lines");
+
+                click(Qt::ControlModifier, inText(4));
+                click(Qt::ShiftModifier, inText(1));
+                QCOMPARE(selected(), QString("l1\nl2\nl3\nl4\n"));
+                click(Qt::ShiftModifier, inText(5));                     // the mark stays: re-aim the range
+                QCOMPARE(selected(), QString("l4\nl5"));
+
+                // A plain click drops the mark: Shift+click then extends from the cursor as usual.
+                click({}, inText(1));
+                QCOMPARE(window->property("lineAnchor").toInt(), -1);
+                click(Qt::ShiftModifier, inText(3));
+                QCOMPARE(selected(), QString("1\nl2\nl"));
+
+                // The same in the gutter, where a plain click still bookmarks.
+                click(Qt::ControlModifier, inGutter(5));
+                click(Qt::ShiftModifier, inGutter(3));
+                QCOMPARE(selected(), QString("l3\nl4\nl5"));
+                QCOMPARE(window->property("bookmarkCount").toInt(), 0);
+                QCOMPARE(text(), QString("l1\nl2\nl3\nl4\nl5"));
+
+                // One gesture: cursor on line 2, Ctrl+Shift+click line 4.
+                click({}, inText(1));
+                QTest::keyClick(window, Qt::Key_Down);
+                click(Qt::ControlModifier | Qt::ShiftModifier, inText(4));
+                QCOMPARE(selected(), QString("l2\nl3\nl4\n"));
+                shot(window, "ctrl-shift-click-lines");
+                click(Qt::ControlModifier | Qt::ShiftModifier, inText(1));   // re-aim from line 2
+                QCOMPARE(selected(), QString("l1\nl2\n"));
+                click({}, inText(3));                                         // and in the gutter
+                click(Qt::ControlModifier | Qt::ShiftModifier, inGutter(5));
+                QCOMPARE(selected(), QString("l3\nl4\nl5"));
+                QCOMPARE(window->property("bookmarkCount").toInt(), 0);
+
+                // Typing drops the mark too (its line number may no longer mean the same line).
+                click(Qt::ControlModifier, inText(2));
+                QTest::keyClick(window, Qt::Key_End);
+                typeText(window, "x");
+                QCOMPARE(window->property("lineAnchor").toInt(), -1);
+                QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+                QCOMPARE(text(), QString("l1\nl2\nl3\nl4\nl5"));
+            }
+
             // Bookmark lines 2 and 4, cut them: on the clipboard, gone from the text, one undo back.
             QTest::keyClick(window, Qt::Key_Home, Qt::ControlModifier);
             QTest::keyClick(window, Qt::Key_Down);
@@ -932,6 +1006,13 @@ private slots:
             QCOMPARE(error.toString(), QString());
             QCOMPARE(editorNow()->property("selectedText").toString().count(QLatin1Char('\n')), 69991);
             QVERIFY2(timer.elapsed() < 1000, qPrintable(QString("select took %1 ms").arg(timer.elapsed())));
+
+            // The click path over the same 80k-line list: mark line 3, select to line 70,000.
+            timer.restart();
+            QMetaObject::invokeMethod(window, "markLineAnchor", Q_ARG(QVariant, 2));
+            QMetaObject::invokeMethod(window, "selectToLineAnchor", Q_ARG(QVariant, 69999));
+            QCOMPARE(editorNow()->property("selectedText").toString().count(QLatin1Char('\n')), 69998);
+            QVERIFY2(timer.elapsed() < 1000, qPrintable(QString("click select took %1 ms").arg(timer.elapsed())));
             editorNow()->property("textDocument").value<QQuickTextDocument *>()->setModified(false);
         }
 
