@@ -454,3 +454,24 @@ fn drag_selection_starts_where_the_button_went_down() {
     assert_eq!(b.anchor, caret, "selection anchored at the press point");
     assert!(b.cursor > caret + 40, "selection reaches the drop point");
 }
+
+#[test]
+fn dragging_down_the_line_numbers_selects_whole_lines() {
+    let dir = scratch("guttersel");
+    let path = dir.join("text.txt");
+    std::fs::write(&path, (0..200).map(|i| format!("line {i} with a few more words\n")).collect::<String>()).unwrap();
+    let mut h = harness_with(vec![path], &dir);
+    let (from, to) = (egui::pos2(20.0, 300.0), egui::pos2(20.0, 450.0));
+    mouse(&mut h, from, Some(true));
+    for k in 1..=10 {
+        mouse(&mut h, from + (to - from) * (k as f32 / 10.0), None);
+    }
+    mouse(&mut h, to, Some(false));
+    let b = &edit(h.state()).buf;
+    assert!(b.has_selection(), "the gutter drag selected something");
+    let sel = b.selection();
+    assert_eq!(sel.start, b.line_start(b.line_of(sel.start)), "starts at a line start");
+    assert_eq!(sel.end, b.line_start(b.line_of(sel.end)), "ends at a line start");
+    assert!(b.line_of(sel.end) - b.line_of(sel.start) >= 3, "spans several lines");
+    assert!(b.bookmarks.is_empty(), "a drag does not toggle a bookmark");
+}

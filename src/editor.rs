@@ -326,6 +326,10 @@ impl RowLayout {
         // map is monotonic; find the char whose galley index is closest.
         let i = match self.map.binary_search(&gi) {
             Ok(i) => i,
+            // Inside an expanded tab: snap to whichever side is nearer.
+            Err(i) if i > 0 && i < self.map.len() => {
+                if gi - self.map[i - 1] <= self.map[i] - gi { i - 1 } else { i }
+            }
             Err(i) => i.min(self.map.len() - 1),
         };
         (self.chars.start + i).min(self.chars.end)
@@ -598,7 +602,12 @@ pub fn show(
                 };
                 view.last_click = Some((now, p, clicks));
                 let gutter = in_gutter(p);
-                if gutter && !mods.ctrl && !mods.shift {
+                if gutter && !mods.ctrl && !mods.shift && response.drag_started() {
+                    // Dragging down the line numbers selects whole lines.
+                    view.line_anchor = None;
+                    select_lines(buf, line, line);
+                    view.drag = Some(Drag::Lines(line));
+                } else if gutter && !mods.ctrl && !mods.shift {
                     let added = buf.toggle_bookmark(line);
                     out.status = Some(if added { format!("Bookmarked line {}", line + 1) } else { format!("Removed the bookmark on line {}", line + 1) });
                     view.drag = None;
@@ -658,6 +667,21 @@ pub fn show(
             } else if p.y > rect.bottom() {
                 view.scroll_row = (view.scroll_row + 1.0).min(max_scroll);
                 ui.ctx().request_repaint();
+            }
+            // Without wrap, dragging past the left or right edge scrolls sideways.
+            if !opts.wrap && !matches!(d, Drag::Lines(_)) {
+                let row_end = layouts
+                    .iter()
+                    .find(|l| p.y >= l.y && p.y < l.y + row_h)
+                    .map(|l| l.x_of(l.chars.end))
+                    .unwrap_or(f32::INFINITY);
+                if p.x > text_rect.right() && row_end > text_rect.right() - cw {
+                    view.scroll_x += cw;
+                    ui.ctx().request_repaint();
+                } else if p.x < text_rect.left() && view.scroll_x > 0.0 {
+                    view.scroll_x = (view.scroll_x - cw).max(0.0);
+                    ui.ctx().request_repaint();
+                }
             }
             if let Some((pos, line)) = hit(p, &layouts) {
                 match d {
