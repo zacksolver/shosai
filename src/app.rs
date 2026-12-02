@@ -114,6 +114,8 @@ pub struct App {
     /// The rename dialog just opened: select the file name (without extension) once.
     rename_fresh: bool,
     wheel_zoom: WheelZoom,
+    ime_echo: ImeEcho,
+    sent_title: String,
     picker_rx: Option<Receiver<PickerResult>>,
     incoming: Receiver<Vec<PathBuf>>,
     launch_dir: PathBuf,
@@ -137,6 +139,33 @@ enum PickerResult {
     Open(Vec<PathBuf>),
     SaveAs(u64, Option<PathBuf>),
     Failed(String, Option<u64>),
+}
+
+/// fcitx5 on Wayland answers every "here is the text cursor" update with an empty preedit.
+/// egui-winit sends that update after every frame that had input, so the empty preedit starts
+/// the next frame, which sends the update again: ~140 redraws a second while a text field or
+/// the editor has focus. An empty preedit only means something while composing (it clears the
+/// half-typed text), so the others are dropped and the window goes idle.
+#[derive(Default)]
+struct ImeEcho {
+    composing: bool,
+}
+
+impl ImeEcho {
+    fn filter(&mut self, events: &mut Vec<egui::Event>) {
+        events.retain(|e| match e {
+            egui::Event::Ime(egui::ImeEvent::Preedit { text, .. }) if text.is_empty() => std::mem::take(&mut self.composing),
+            egui::Event::Ime(egui::ImeEvent::Preedit { .. }) => {
+                self.composing = true;
+                true
+            }
+            egui::Event::Ime(egui::ImeEvent::Commit(_)) => {
+                self.composing = false;
+                true
+            }
+            _ => true,
+        });
+    }
 }
 
 /// Ctrl+wheel zoom. egui spreads one wheel notch over several frames (its smooth scrolling),
@@ -299,6 +328,8 @@ impl App {
             dialog: Dialog::None,
             rename_fresh: false,
             wheel_zoom: WheelZoom::default(),
+            ime_echo: ImeEcho::default(),
+            sent_title: String::new(),
             picker_rx: None,
             incoming,
             launch_dir: std::env::current_dir().unwrap_or_default(),
@@ -933,6 +964,7 @@ impl eframe::App for App {
     }
 
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        self.ime_echo.filter(&mut raw.events);
         let steps = self.wheel_zoom.take(&mut raw.events);
         if steps != 0 {
             self.zoom(steps as f32);
@@ -1010,7 +1042,12 @@ impl eframe::App for App {
             let t = &self.tabs[self.current];
             format!("{}{} — Shosai", if t.modified() { "● " } else { "" }, t.name())
         };
-        ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+        // Only on change: every viewport command asks for another frame, so sending the title
+        // each frame kept the window redrawing nonstop (~140 frames a second at idle).
+        if self.sent_title != title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.sent_title = title;
+        }
 
         self.menu_bar(root);
         self.tab_row(root);

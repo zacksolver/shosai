@@ -396,3 +396,24 @@ fn ctrl_wheel_zooms_one_step_per_notch() {
     assert_eq!(z.take(&mut ev), 0);
     assert_eq!(ev.len(), 1);
 }
+
+#[test]
+fn empty_ime_preedits_are_dropped_unless_composing() {
+    let pre = |t: &str| egui::Event::Ime(egui::ImeEvent::Preedit { text: t.into(), active_range_chars: None });
+    let mut f = ImeEcho::default();
+    // Idle echo from the input method: dropped, typed text kept.
+    let mut ev = vec![pre(""), egui::Event::Text("a".into()), pre("")];
+    f.filter(&mut ev);
+    assert_eq!(ev, vec![egui::Event::Text("a".into())]);
+    // Composing (e.g. pinyin): the empty preedit that clears it is kept, once.
+    let mut ev = vec![pre("ni"), pre("")];
+    f.filter(&mut ev);
+    assert_eq!(ev.len(), 2);
+    let mut ev = vec![pre("")];
+    f.filter(&mut ev);
+    assert!(ev.is_empty());
+    // A commit ends the composition too.
+    let mut ev = vec![pre("ni"), egui::Event::Ime(egui::ImeEvent::Commit("你".into())), pre("")];
+    f.filter(&mut ev);
+    assert_eq!(ev.len(), 2);
+}
