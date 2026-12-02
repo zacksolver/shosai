@@ -36,8 +36,6 @@ pub struct Output {
     pub changed: bool,
     pub status: Option<String>,
     pub error: Option<String>,
-    /// Ctrl+wheel: zoom steps.
-    pub zoom: f32,
     pub context_menu: bool,
 }
 
@@ -395,13 +393,9 @@ pub fn show(
 
     // Wheel.
     if response.hovered() || ui.rect_contains_pointer(rect) {
+        // Ctrl+wheel zoom is handled for the whole window in App::raw_input_hook.
         let (delta, zoom_mod) = ui.input(|i| (i.smooth_scroll_delta, i.modifiers.ctrl || i.modifiers.command));
-        if zoom_mod {
-            let z = ui.input(|i| i.zoom_delta());
-            if z != 1.0 {
-                out.zoom = if z > 1.0 { 1.0 } else { -1.0 };
-            }
-        } else {
+        if !zoom_mod {
             view.scroll_row -= (delta.y / row_h) as f64;
             if !opts.wrap {
                 view.scroll_x = (view.scroll_x - delta.x).max(0.0);

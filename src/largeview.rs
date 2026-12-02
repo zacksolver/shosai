@@ -103,6 +103,11 @@ impl LargeTab {
         });
     }
 
+    /// The file was renamed on disk.
+    pub fn set_path(&mut self, path: PathBuf) {
+        self.path = path;
+    }
+
     pub fn line_count(&self) -> u64 {
         self.index.as_ref().map(|i| i.line_count()).unwrap_or(0)
     }
@@ -127,7 +132,7 @@ impl LargeTab {
         }
     }
 
-    fn busy(&self) -> Result<(), String> {
+    pub fn busy(&self) -> Result<(), String> {
         if self.job.is_some() { Err("Wait for the current task to finish, or cancel it.".into()) } else { Ok(()) }
     }
 

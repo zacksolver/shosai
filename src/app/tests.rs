@@ -292,3 +292,107 @@ fn clicking_the_scrollbar_track_jumps_there() {
     let row = edit(h.state()).view.scroll_row;
     assert!(row > 3000.0, "jumped near the end, scroll_row = {row}");
 }
+
+fn rename_text(app: &App) -> String {
+    match &app.dialog {
+        Dialog::Rename(n, _) => n.clone(),
+        _ => panic!("rename dialog is not open"),
+    }
+}
+
+#[test]
+fn rename_selects_the_name_and_typing_replaces_it_once() {
+    let dir = scratch("rename");
+    let a = dir.join("notes.txt");
+    std::fs::write(&a, "hello\n").unwrap();
+    let mut h = harness_with(vec![a.clone()], &dir);
+    key(&mut h, CTRL, Key::R);
+    h.step();
+    // "notes" is selected, ".txt" is not: typing replaces only the name, each letter once.
+    type_text(&mut h, "t");
+    type_text(&mut h, "o");
+    type_text(&mut h, "d");
+    type_text(&mut h, "o");
+    for _ in 0..5 {
+        h.step();
+    }
+    assert_eq!(rename_text(h.state()), "todo.txt");
+    assert_eq!(edit(h.state()).buf.line_text(0), "hello", "typing in the dialog never reaches the document");
+    // Focus is requested once, not every frame (every frame resets the input method).
+    let field = egui::Id::NULL.with("rename-field");
+    assert!(h.ctx.memory(|m| m.has_focus(field)));
+    key(&mut h, NONE, Key::Enter);
+    h.step();
+    assert!(matches!(h.state().dialog, Dialog::None));
+    assert!(dir.join("todo.txt").exists() && !a.exists());
+    assert_eq!(h.state().tabs[h.state().current].name(), "todo.txt");
+
+    // A file with no extension: the whole name is selected.
+    key(&mut h, CTRL, Key::R);
+    h.step();
+    type_text(&mut h, "Makefile");
+    h.step();
+    assert_eq!(rename_text(h.state()), "Makefile.txt");
+    key(&mut h, NONE, Key::Escape);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn renamed_read_only_file_can_still_be_sorted() {
+    let dir = scratch("rename-large");
+    let path = dir.join("big.log");
+    std::fs::write(&path, "c\nb\na\n").unwrap();
+    let mut h = harness_with(vec![], &dir);
+    h.state_mut().open_path(&path, true);
+    for _ in 0..200 {
+        h.step();
+        if matches!(&h.state().tabs[h.state().current].kind, TabKind::Large(l) if l.line_count() > 0) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    h.state_mut().rename_current("sorted.log").unwrap();
+    let TabKind::Large(l) = &mut h.state_mut().tabs[0].kind else { panic!("not the read-only view") };
+    l.start_line_tool(Operation::SortAz).unwrap();
+    let new = dir.join("sorted.log");
+    for _ in 0..400 {
+        h.step();
+        if std::fs::read_to_string(&new).map(|s| s == "a\nb\nc\n").unwrap_or(false) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(std::fs::read_to_string(&new).unwrap(), "a\nb\nc\n", "sort works on the renamed file");
+    assert!(!path.exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn ctrl_wheel_zooms_one_step_per_notch() {
+    let wheel = |unit, y: f32, ctrl: bool| egui::Event::MouseWheel {
+        unit,
+        delta: Vec2::new(0.0, y),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: if ctrl { CTRL } else { NONE },
+    };
+    let mut z = WheelZoom::default();
+    // One notch up, one notch down; the events are taken away from egui.
+    let mut ev = vec![wheel(egui::MouseWheelUnit::Line, 1.0, true)];
+    assert_eq!(z.take(&mut ev), 1);
+    assert!(ev.is_empty());
+    assert_eq!(z.take(&mut vec![wheel(egui::MouseWheelUnit::Line, -1.0, true)]), -1);
+    // Three notches in one frame are three steps.
+    let mut ev = vec![wheel(egui::MouseWheelUnit::Line, 1.0, true); 3];
+    assert_eq!(z.take(&mut ev), 3);
+    // Hi-res wheel / touchpad: small deltas add up to a step.
+    assert_eq!(z.take(&mut vec![wheel(egui::MouseWheelUnit::Point, 20.0, true)]), 0);
+    assert_eq!(z.take(&mut vec![wheel(egui::MouseWheelUnit::Point, 20.0, true)]), 0);
+    assert_eq!(z.take(&mut vec![wheel(egui::MouseWheelUnit::Point, 20.0, true)]), 1);
+    // Reversing direction forgets the leftover.
+    assert_eq!(z.take(&mut vec![wheel(egui::MouseWheelUnit::Point, -50.0, true)]), -1);
+    // Without Ctrl the wheel scrolls: the event stays, no zoom.
+    let mut ev = vec![wheel(egui::MouseWheelUnit::Line, 1.0, false)];
+    assert_eq!(z.take(&mut ev), 0);
+    assert_eq!(ev.len(), 1);
+}

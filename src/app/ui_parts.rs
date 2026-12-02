@@ -595,9 +595,6 @@ impl App {
             }
         }
         if let Some(o) = out {
-            if o.zoom != 0.0 {
-                self.zoom(o.zoom);
-            }
             if let Some(s) = o.status {
                 self.say(s);
             }
@@ -664,7 +661,7 @@ impl App {
                 modal("goto").show(ctx, |ui| {
                     ui.heading("Go to line");
                     let r = ui.add(egui::TextEdit::singleline(text).hint_text("Line number").desired_width(220.0));
-                    r.request_focus();
+                    focus_once(&r);
                     if ui.input(|i| i.key_pressed(Key::Enter)) {
                         let n: u64 = text.replace([',', ' ', '.'], "").parse().unwrap_or(0);
                         self.go_to_line(n);
@@ -679,7 +676,7 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.label("From");
                         let r = ui.add(egui::TextEdit::singleline(from).desired_width(100.0));
-                        if from.is_empty() && to.is_empty() { r.request_focus(); }
+                        if from.is_empty() && to.is_empty() { focus_once(&r); }
                         ui.label("to");
                         ui.add(egui::TextEdit::singleline(to).desired_width(100.0));
                     });
@@ -705,8 +702,16 @@ impl App {
             Dialog::Rename(name, err) => {
                 modal("rename").show(ctx, |ui| {
                     ui.heading("Rename file");
-                    let r = ui.add(egui::TextEdit::singleline(name).desired_width(320.0));
-                    r.request_focus();
+                    let field = egui::Id::NULL.with("rename-field");
+                    let r = ui.add(egui::TextEdit::singleline(name).id(field).desired_width(320.0));
+                    if focus_once(&r) && std::mem::take(&mut self.rename_fresh) {
+                        // Select the name without its extension, like a file manager does.
+                        let all = name.chars().count();
+                        let stem = name.rfind('.').filter(|&i| i > 0).map(|i| name[..i].chars().count()).unwrap_or(all);
+                        let mut st = egui::text_edit::TextEditState::load(ui.ctx(), field).unwrap_or_default();
+                        st.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(stem))));
+                        st.store(ui.ctx(), field);
+                    }
                     if let Some(e) = err {
                         ui.label(RichText::new(e.as_str()).color(t.danger()));
                     }
@@ -729,7 +734,7 @@ impl App {
                         ui.label(RichText::new(e.as_str()).color(t.subtle()));
                     }
                     let r = ui.add(egui::TextEdit::singleline(path).desired_width(460.0));
-                    r.request_focus();
+                    focus_once(&r);
                     ui.horizontal(|ui| {
                         if ui.button("Save").clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
                             let id = self.tabs[self.current].id;
@@ -918,4 +923,15 @@ fn elide_middle(s: &str, max: usize) -> String {
     let a: String = s.chars().take(keep / 2).collect();
     let b: String = s.chars().skip(n - (keep - keep / 2)).collect();
     format!("{a}…{b}")
+}
+
+/// Gives a dialog field the keyboard focus once. Asking for focus again every frame also tells
+/// the input method (fcitx5) to drop what it is doing every frame, which on Wayland floods the
+/// window with IME events and loses or repeats typed letters. True when focus was requested.
+fn focus_once(r: &egui::Response) -> bool {
+    if r.has_focus() {
+        return false;
+    }
+    r.request_focus();
+    true
 }

@@ -111,6 +111,9 @@ pub struct App {
     error: Option<String>,
     find: Find,
     dialog: Dialog,
+    /// The rename dialog just opened: select the file name (without extension) once.
+    rename_fresh: bool,
+    wheel_zoom: WheelZoom,
     picker_rx: Option<Receiver<PickerResult>>,
     incoming: Receiver<Vec<PathBuf>>,
     launch_dir: PathBuf,
@@ -134,6 +137,47 @@ enum PickerResult {
     Open(Vec<PathBuf>),
     SaveAs(u64, Option<PathBuf>),
     Failed(String, Option<u64>),
+}
+
+/// Ctrl+wheel zoom. egui spreads one wheel notch over several frames (its smooth scrolling),
+/// and the editor used to take a whole step on each of them, so one notch could jump 1 to 4
+/// sizes depending on the frame rate. Here the raw wheel events are taken out before egui sees
+/// them and added up: one notch (or 50 points of a touchpad / hi-res wheel) is one step.
+#[derive(Default)]
+struct WheelZoom {
+    acc: f32,
+}
+
+impl WheelZoom {
+    const POINTS_PER_STEP: f32 = 50.0;
+
+    /// Removes Ctrl+wheel events and returns the whole zoom steps they add up to (+ is bigger).
+    fn take(&mut self, events: &mut Vec<egui::Event>) -> i32 {
+        let mut any = false;
+        events.retain(|e| match e {
+            egui::Event::MouseWheel { unit, delta, modifiers, .. } if modifiers.ctrl || modifiers.command => {
+                any = true;
+                let d = match unit {
+                    egui::MouseWheelUnit::Line => delta.y,
+                    egui::MouseWheelUnit::Point => delta.y / Self::POINTS_PER_STEP,
+                    egui::MouseWheelUnit::Page => delta.y * 3.0,
+                };
+                // Turning the other way drops what was left over from the previous direction.
+                if d * self.acc < 0.0 {
+                    self.acc = 0.0;
+                }
+                self.acc += d;
+                false
+            }
+            _ => true,
+        });
+        if !any {
+            return 0;
+        }
+        let steps = self.acc.trunc();
+        self.acc -= steps;
+        steps as i32
+    }
 }
 
 fn exact(ctx: &egui::Context, mods: Modifiers, key: Key) -> bool {
@@ -253,6 +297,8 @@ impl App {
             error: None,
             find: Find::default(),
             dialog: Dialog::None,
+            rename_fresh: false,
+            wheel_zoom: WheelZoom::default(),
             picker_rx: None,
             incoming,
             launch_dir: std::env::current_dir().unwrap_or_default(),
@@ -583,12 +629,19 @@ impl App {
         if new.exists() && !same_file_case_change {
             return Err(format!("A file named {new_name} is already there."));
         }
+        if let TabKind::Large(l) = &tab.kind {
+            l.busy()?;
+        }
         std::fs::rename(&old, &new).map_err(|e| format!("Could not rename: {e}"))?;
-        tab.path = Some(new);
-        if let TabKind::Edit(e) = &mut tab.kind {
-            let lang = highlight::language_for(new_name, &e.buf.line_text(0));
-            e.language = lang.into();
-            e.view.set_language(lang);
+        tab.path = Some(new.clone());
+        match &mut tab.kind {
+            TabKind::Edit(e) => {
+                let lang = highlight::language_for(new_name, &e.buf.line_text(0));
+                e.language = lang.into();
+                e.view.set_language(lang);
+            }
+            // The read-only view works on the file by path (sort, dedupe, cut lines).
+            TabKind::Large(l) => l.set_path(new),
         }
         self.say(format!("Renamed to {new_name}"));
         Ok(())
@@ -879,6 +932,13 @@ impl eframe::App for App {
         [0.0, 0.0, 0.0, 0.0]
     }
 
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        let steps = self.wheel_zoom.take(&mut raw.events);
+        if steps != 0 {
+            self.zoom(steps as f32);
+        }
+    }
+
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         // winit frees the wl_display right after this; the drop listener must be gone first.
         if let Some(mut l) = self.dnd.take() {
@@ -1088,6 +1148,7 @@ impl App {
             self.save_as();
         } else {
             self.dialog = Dialog::Rename(self.tabs[self.current].name(), None);
+            self.rename_fresh = true;
         }
     }
 
