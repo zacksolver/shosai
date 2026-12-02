@@ -1,6 +1,6 @@
 #!/bin/sh
 # bin/shot <out.png> [files…] — opens a window, saves its pixels, quits.
-# SHOSAI_SHOT="find:word,replace,bookmark,goto:N,help,wrap,source" sets up a state first.
+# SHOSAI_SHOT="find:word,replace,bookmark,goto:N,help,opacity,menu:Lines,wrap,source" sets up a state first.
 set -eu
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 OUT="${1:?usage: bin/shot <out.png> [files…]}"

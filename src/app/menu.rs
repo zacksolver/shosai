@@ -49,6 +49,7 @@ pub mod icon {
     pub const LONGEST: &str = "\u{f04bd}";
     pub const DEDUPE: &str = "\u{f0233}"; // md-filter_outline
     pub const REVERSE: &str = "\u{f04e2}"; // md-swap_vertical
+    pub const SHUFFLE: &str = "\u{f049d}"; // md-shuffle
     pub const BOOKMARK: &str = "\u{f00c3}";
     pub const BOOKMARK_ADD: &str = "\u{f00c4}";
     pub const BOOKMARKS: &str = "\u{f0e16}";

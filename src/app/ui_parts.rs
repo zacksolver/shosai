@@ -137,6 +137,7 @@ impl App {
             if menu::item(ui, ic, label, key) { self.line_tool(op); ui.close(); }
         }
         if !large && menu::item(ui, icon::REVERSE, "Reverse", "") { self.line_tool(Operation::Reverse); ui.close(); }
+        if !large && menu::item(ui, icon::SHUFFLE, "Shuffle lines", "Ctrl+Shift+R") { self.line_tool(Operation::Shuffle); ui.close(); }
         menu::section(ui, "Bookmarks");
         if menu::item(ui, icon::BOOKMARK, "Bookmark line", "Ctrl+B") { self.bookmark_line(); ui.close(); }
         if menu::item(ui, icon::BOOKMARK_ADD, "Bookmark all matches", "Ctrl+Shift+B") { self.bookmark_all(); ui.close(); }
@@ -809,16 +810,61 @@ impl App {
                 });
             }
             Dialog::Opacity => {
+                // Glide toward a preset instead of jumping.
+                if let Some(target) = self.opacity_target {
+                    let dt = ctx.input(|i| i.stable_dt).clamp(0.0, 0.05);
+                    let o = &mut self.settings.opacity;
+                    *o += (target - *o) * (dt * 12.0).min(1.0);
+                    if (target - *o).abs() < 0.002 {
+                        *o = target;
+                        self.opacity_target = None;
+                    }
+                    ctx.request_repaint();
+                }
                 modal("opacity").show(ctx, |ui| {
-                    ui.heading("Background transparency");
-                    ui.add(egui::Slider::new(&mut self.settings.opacity, 0.3..=1.0).step_by(0.01).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
+                    ui.set_width(480.0);
+                    ui.label(RichText::new("Background transparency").size(20.0).strong());
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("How much of the desktop shows through the window. Drag the bar or pick a preset.").color(t.subtle()));
+                    ui.add_space(14.0);
                     ui.horizontal(|ui| {
-                        for p in [0.6, 0.75, 0.86, 1.0] {
-                            if ui.button(format!("{:.0}%", p * 100.0)).clicked() { self.settings.opacity = p; }
+                        let s = ui.spacing_mut();
+                        s.slider_width = 380.0;
+                        s.slider_rail_height = 10.0;
+                        s.interact_size.y = 34.0; // also sets the handle size
+                        let r = ui.add(
+                            egui::Slider::new(&mut self.settings.opacity, 0.3..=1.0)
+                                .show_value(false)
+                                .trailing_fill(true)
+                                .handle_shape(egui::style::HandleShape::Circle),
+                        );
+                        if r.dragged() || r.changed() {
+                            self.opacity_target = None;
+                        }
+                        ui.label(RichText::new(format!("{:.0}%", self.settings.opacity * 100.0)).size(18.0).strong());
+                    });
+                    ui.add_space(12.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        for p in [0.6_f32, 0.75, 0.86, 1.0] {
+                            let target = self.opacity_target.unwrap_or(self.settings.opacity);
+                            let on = (target - p).abs() < 0.005;
+                            let b = egui::Button::new(RichText::new(format!("{:.0}%", p * 100.0)).size(16.0)).min_size(Vec2::new(105.0, 36.0)).selected(on);
+                            if ui.add(b).clicked() {
+                                self.opacity_target = Some(p);
+                            }
                         }
                     });
-                    if ui.button("Done").clicked() { keep = false; }
+                    ui.add_space(16.0);
+                    if ui.add(egui::Button::new(RichText::new("Done").size(16.0)).min_size(Vec2::new(105.0, 36.0))).clicked() {
+                        keep = false;
+                    }
                 });
+                if !keep {
+                    if let Some(t) = self.opacity_target.take() {
+                        self.settings.opacity = t;
+                    }
+                }
             }
             Dialog::ConfirmCutMarked => {
                 modal("cutmarked").show(ctx, |ui| {

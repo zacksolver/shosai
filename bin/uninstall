@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+[ -L "$HOME/.local/bin/shosai" ] && rm -f "$HOME/.local/bin/shosai"
 rm -f "$HOME/.local/bin/shosai-v2" \
       "$HOME/.local/share/applications/shosai-v2.desktop" \
       "$HOME/.local/share/icons/hicolor/scalable/apps/shosai-v2.svg"

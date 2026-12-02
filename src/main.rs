@@ -15,6 +15,7 @@ mod settings;
 mod shot;
 mod singleinstance;
 mod theme;
+mod waylanddnd;
 
 use eframe::egui;
 use std::path::PathBuf;
@@ -80,6 +81,7 @@ fn main() {
     }
 
     let (tx, rx) = std::sync::mpsc::channel();
+    let drop_tx = tx.clone();
     let ctx_slot: std::sync::Arc<std::sync::OnceLock<egui::Context>> = Default::default();
     let socket = if screenshot.is_none() {
         let slot = ctx_slot.clone();
@@ -109,6 +111,15 @@ fn main() {
         options,
         Box::new(move |cc| {
             let _ = ctx_slot.set(cc.egui_ctx.clone());
+            // Files dropped on the window (winit only does this on X11).
+            use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
+            if let Ok(h) = cc.display_handle() {
+                if let RawDisplayHandle::Wayland(w) = h.as_raw() {
+                    let ctx = cc.egui_ctx.clone();
+                    // SAFETY: the display belongs to this window and lives as long as the process.
+                    unsafe { waylanddnd::start(w.display.as_ptr(), drop_tx, move || ctx.request_repaint()) };
+                }
+            }
             Ok(Box::new(app::App::new(cc, files, rx, screenshot)))
         }),
     );

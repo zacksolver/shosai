@@ -124,6 +124,8 @@ pub struct App {
     /// SHOSAI_SHOT="menu:Title" opens that menu for a screenshot.
     shot_menu: Option<String>,
     hover_menus: menu::HoverMenus,
+    /// Where a transparency preset is gliding to (the slider moves there smoothly).
+    opacity_target: Option<f32>,
 }
 
 enum PickerResult {
@@ -169,17 +171,21 @@ fn system_font(family: &str, style: &str) -> Option<Vec<u8>> {
     std::fs::read(path).ok()
 }
 
-/// The UI and editor font: JetBrainsMono Nerd Font (Omarchy's font, with Nerd icons).
+/// Fallback after the bundled OpenMono Nerd: JetBrainsMono Nerd Font (Omarchy's font).
 pub const UI_FONT: &str = "JetBrainsMono Nerd Font";
 
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     fonts.font_data.insert("anybody".into(), Arc::new(FontData::from_static(include_bytes!("../assets/fonts/Anybody.ttf"))));
     fonts.font_data.insert("azeret".into(), Arc::new(FontData::from_static(include_bytes!("../assets/fonts/AzeretMono.ttf"))));
-    let mut prop = vec![];
-    let mut mono = vec![];
-    let mut bold = vec![];
-    let mut italic = vec![];
+    // OpenMono Nerd (bundled): the UI and editor font, with Nerd icons for the menus.
+    fonts.font_data.insert("openmono".into(), Arc::new(FontData::from_static(include_bytes!("../assets/fonts/OpenMonoNerd-Regular.ttf"))));
+    fonts.font_data.insert("openmono-bold".into(), Arc::new(FontData::from_static(include_bytes!("../assets/fonts/OpenMonoNerd-Bold.ttf"))));
+    fonts.font_data.insert("openmono-italic".into(), Arc::new(FontData::from_static(include_bytes!("../assets/fonts/OpenMonoNerd-Italic.ttf"))));
+    let mut prop = vec!["openmono".to_string()];
+    let mut mono = vec!["openmono".to_string()];
+    let mut bold = vec!["openmono-bold".to_string()];
+    let mut italic = vec!["openmono-italic".to_string()];
     if let Some(b) = system_font(UI_FONT, "") {
         fonts.font_data.insert("jbm".into(), Arc::new(FontData::from_owned(b)));
         prop.push("jbm".to_string());
@@ -193,7 +199,7 @@ pub fn install_fonts(ctx: &egui::Context) {
         fonts.font_data.insert("jbm-italic".into(), Arc::new(FontData::from_owned(b)));
         italic.push("jbm-italic".to_string());
     }
-    // Bundled fonts when the system has no JetBrainsMono Nerd Font.
+    // Last-resort bundled fonts.
     prop.push("anybody".into());
     mono.push("azeret".into());
     // Fallbacks for symbols and CJK text, from the system (Noto on Omarchy).
@@ -257,6 +263,7 @@ impl App {
             context_menu_frames: 0,
             shot_menu: None,
             hover_menus: Default::default(),
+            opacity_target: None,
         };
         app.new_blank_tab();
         for f in files {
@@ -276,6 +283,7 @@ impl App {
                     }
                     "replace" => app.find.replace_open = true,
                     "help" => app.dialog = Dialog::Help,
+                    "opacity" => app.dialog = Dialog::Opacity,
                     "menu" => app.shot_menu = Some(arg.to_string()),
                     "bookmark" => app.bookmark_all(),
                     "goto" => app.go_to_line(arg.parse().unwrap_or(1)),
@@ -797,6 +805,7 @@ fn op_label(op: Operation) -> &'static str {
         Operation::LongestFirst => "Longest first",
         Operation::RemoveDuplicates => "Remove duplicates",
         Operation::Reverse => "Reverse",
+        Operation::Shuffle => "Shuffle lines",
     }
 }
 
@@ -848,6 +857,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+Shift+L", "Shortest lines first"),
     ("Ctrl+Shift+K", "Longest lines first"),
     ("Ctrl+Shift+D", "Remove duplicate lines"),
+    ("Ctrl+Shift+R", "Shuffle the lines (random order)"),
     ("Ctrl+B", "Bookmark the line"),
     ("Ctrl+Shift+B", "Bookmark every match"),
     ("F2 / Shift+F2", "Next / previous bookmark"),
@@ -1044,6 +1054,7 @@ impl App {
         if exact(ctx, CTRL_SHIFT, Key::L) { self.line_tool(Operation::ShortestFirst); }
         if exact(ctx, CTRL_SHIFT, Key::K) { self.line_tool(Operation::LongestFirst); }
         if exact(ctx, CTRL_SHIFT, Key::D) { self.line_tool(Operation::RemoveDuplicates); }
+        if exact(ctx, CTRL_SHIFT, Key::R) { self.line_tool(Operation::Shuffle); }
         if exact(ctx, CTRL_SHIFT, Key::B) { self.bookmark_all(); }
         if exact(ctx, CTRL, Key::B) { self.bookmark_line(); }
         if exact(ctx, SHIFT, Key::F2) { self.jump_bookmark(false); }

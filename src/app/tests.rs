@@ -228,3 +228,67 @@ fn huge_file_opens_read_only_and_searches() {
     assert_eq!(l.current, 1000);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn shuffle_three_files_at_once_and_dropped_files_open() {
+    let dir = scratch("shuffle");
+    let files: Vec<PathBuf> = ["a.txt", "b.md", "c.txt"].iter().map(|n| dir.join(n)).collect();
+    let body: String = (0..300).map(|i| format!("row {i}\n")).collect();
+    for f in &files {
+        std::fs::write(f, &body).unwrap();
+    }
+    // Three files on the command line (what "Open with" passes for three selected files).
+    unsafe { std::env::set_var("SHOSAI_SETTINGS", dir.join("settings.json")) };
+    let (tx, rx) = std::sync::mpsc::channel();
+    let start = files.clone();
+    let mut h = Harness::builder().with_size(Vec2::new(1100.0, 760.0)).build_eframe(move |cc| {
+        let mut app = App::new(cc, start, rx, None);
+        app.settings.auto_save = false;
+        app
+    });
+    h.step();
+    h.step();
+    let open: Vec<_> = h.state().tabs.iter().filter_map(|t| t.path.clone()).collect();
+    assert_eq!(open.len(), 3, "all three files open as tabs");
+
+    // Ctrl+Shift+R shuffles: same lines, new order, undoable.
+    key(&mut h, CTRL_SHIFT, Key::R);
+    let shuffled = edit(h.state()).buf.text();
+    assert_ne!(shuffled, body);
+    let mut a: Vec<&str> = shuffled.lines().collect();
+    a.sort();
+    let mut b: Vec<&str> = body.lines().collect();
+    b.sort();
+    assert_eq!(a, b);
+    key(&mut h, CTRL, Key::Z);
+    assert_eq!(edit(h.state()).buf.text(), body, "Ctrl+Z undoes the shuffle");
+
+    // A file dropped onto the window (the Wayland drop handler sends it down this channel).
+    let d = dir.join("dropped.txt");
+    std::fs::write(&d, "dropped\n").unwrap();
+    tx.send(vec![d.clone()]).unwrap();
+    h.step();
+    h.step();
+    let t = &h.state().tabs[h.state().current];
+    assert_eq!(t.path.as_deref(), Some(d.as_path()), "the dropped file opens and gets focus");
+    assert_eq!(h.state().tabs.iter().filter(|t| t.path.is_some()).count(), 4);
+}
+
+#[test]
+fn clicking_the_scrollbar_track_jumps_there() {
+    let dir = scratch("scrollbar");
+    let path = dir.join("long.txt");
+    std::fs::write(&path, (0..5000).map(|i| format!("line {i}\n")).collect::<String>()).unwrap();
+    let mut h = harness_with(vec![path], &dir);
+    assert_eq!(edit(h.state()).view.scroll_row, 0.0);
+    // Click near the bottom of the scrollbar track (right edge of the editor).
+    let rect = h.ctx.content_rect();
+    let p = egui::pos2(rect.right() - 8.0, rect.bottom() - 120.0);
+    h.event(egui::Event::PointerMoved(p));
+    h.event(egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    h.step();
+    h.event(egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    h.step();
+    let row = edit(h.state()).view.scroll_row;
+    assert!(row > 3000.0, "jumped near the end, scroll_row = {row}");
+}

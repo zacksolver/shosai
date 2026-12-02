@@ -372,7 +372,7 @@ pub fn show(
     // Geometry.
     let digits = (buf.len_lines().max(1) as f64).log10().floor() as usize + 1;
     let gutter_w = if opts.line_numbers { (digits.max(3) as f32 + 2.5) * cw } else { cw * 1.2 };
-    let scrollbar_w = 12.0;
+    let scrollbar_w = 20.0;
     let text_rect = Rect::from_min_max(
         Pos2::new(rect.left() + gutter_w + cw * 0.6, rect.top()),
         Pos2::new(rect.right() - scrollbar_w, rect.bottom()),
@@ -578,6 +578,12 @@ pub fn show(
     if response.drag_started() || response.clicked() || response.secondary_clicked() {
         if let Some(p) = response.interact_pointer_pos() {
             if sb_rect.contains(p) && total_rows as f64 > page {
+                // Clicking the track away from the thumb jumps there (thumb centred on the pointer).
+                let (ty, th) = thumb_geom(rect, page, total_rows, view.scroll_row, max_scroll);
+                if p.y < ty || p.y > ty + th {
+                    let t = ((p.y - rect.top() - th / 2.0) / (rect.height() - th).max(1.0)).clamp(0.0, 1.0);
+                    view.scroll_row = t as f64 * max_scroll;
+                }
                 view.scrollbar_drag = Some(p.y);
             } else if response.secondary_clicked() {
                 out.context_menu = true;
@@ -642,8 +648,10 @@ pub fn show(
     }
     if response.dragged() {
         if let (Some(start_y), Some(p)) = (view.scrollbar_drag, pointer) {
-            let frac = (p.y - start_y) / rect.height().max(1.0);
-            view.scroll_row = (view.scroll_row + frac as f64 * total_rows as f64).clamp(0.0, max_scroll);
+            // The thumb follows the pointer one-to-one.
+            let (_, th) = thumb_geom(rect, page, total_rows, view.scroll_row, max_scroll);
+            let frac = (p.y - start_y) / (rect.height() - th).max(1.0);
+            view.scroll_row = (view.scroll_row + frac as f64 * max_scroll).clamp(0.0, max_scroll);
             view.scrollbar_drag = Some(p.y);
         } else if let (Some(d), Some(p)) = (view.drag.clone(), pointer) {
             // Auto-scroll when dragging past the edges.
@@ -793,14 +801,17 @@ pub fn show(
     // Scrollbar.
     if total_rows as f64 > page {
         let h = rect.height();
-        let thumb_h = ((page / total_rows as f64) as f32 * h).max(24.0);
-        let t = (view.scroll_row / max_scroll.max(1.0)) as f32;
-        let y = rect.top() + t * (h - thumb_h);
+        let (y, thumb_h) = thumb_geom(rect, page, total_rows, view.scroll_row, max_scroll);
         let hovered = ui.rect_contains_pointer(sb_rect) || view.scrollbar_drag.is_some();
-        let color = if hovered { blend(fg, theme.background(), 0.5) } else { blend(fg, theme.background(), 0.72) };
+        // A faint track so the bar is easy to find, and a thumb that widens under the pointer.
+        if hovered {
+            painter.rect_filled(sb_rect.shrink2(Vec2::new(2.0, 0.0)), CornerRadius::same(6), blend(fg, theme.background(), 0.92));
+        }
+        let color = if hovered { blend(fg, theme.background(), 0.45) } else { blend(fg, theme.background(), 0.68) };
+        let inset = if hovered { 2.0 } else { 4.0 };
         painter.rect_filled(
-            Rect::from_min_size(Pos2::new(sb_rect.left() + 3.0, y), Vec2::new(scrollbar_w - 5.0, thumb_h)),
-            CornerRadius::same(4),
+            Rect::from_min_size(Pos2::new(sb_rect.left() + inset, y), Vec2::new(scrollbar_w - inset * 2.0, thumb_h)),
+            CornerRadius::same(6),
             color,
         );
         // Bookmarks and the caret on the scrollbar track.
@@ -1134,4 +1145,12 @@ mod tests {
         let fresh = WrapMap::build(&buf, 40);
         assert_eq!(view.wrap.as_ref().unwrap().rows, fresh.rows);
     }
+}
+
+/// Scrollbar thumb top and height for a view `rect`.
+fn thumb_geom(rect: Rect, page: f64, total_rows: u64, scroll_row: f64, max_scroll: f64) -> (f32, f32) {
+    let h = rect.height();
+    let thumb_h = ((page / total_rows.max(1) as f64) as f32 * h).clamp(40.0_f32.min(h), h.max(1.0));
+    let t = (scroll_row / max_scroll.max(1.0)) as f32;
+    (rect.top() + t * (h - thumb_h), thumb_h)
 }

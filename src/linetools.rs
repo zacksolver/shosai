@@ -20,6 +20,8 @@ pub enum Operation {
     RemoveDuplicates,
     /// Last line first.
     Reverse,
+    /// Random order (a fresh one every time).
+    Shuffle,
 }
 
 impl Operation {
@@ -32,6 +34,7 @@ impl Operation {
             3 => Operation::LongestFirst,
             4 => Operation::RemoveDuplicates,
             5 => Operation::Reverse,
+            6 => Operation::Shuffle,
             _ => return None,
         })
     }
@@ -66,6 +69,7 @@ pub fn transform(text: &str, op: Operation) -> String {
             lines.retain(|l| seen.insert(*l));
         }
         Operation::Reverse => lines.reverse(),
+        Operation::Shuffle => shuffle_lines(&mut lines, time_seed()),
     }
 
     let mut result = lines.join("\n");
@@ -73,6 +77,39 @@ pub fn transform(text: &str, op: Operation) -> String {
         result.push('\n');
     }
     result
+}
+
+/// A seed that changes on every call (time plus a counter), so each Shuffle gives a new order.
+fn time_seed() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering as AO};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
+    nanos ^ COUNTER.fetch_add(0x9E37_79B9_7F4A_7C15, AO::Relaxed) ^ (std::process::id() as u64) << 32
+}
+
+/// Fisher–Yates with a SplitMix64 generator. When the lines are not all equal, a result that
+/// matches the input is reshuffled (up to a few times), so the click always visibly changes
+/// something on files with more than one distinct line.
+pub fn shuffle_lines<T: PartialEq + Clone>(lines: &mut [T], seed: u64) {
+    let mut state = seed;
+    let mut next = move || {
+        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    };
+    let original: Option<Vec<T>> = if lines.len() < 64 { Some(lines.to_vec()) } else { None };
+    for _ in 0..8 {
+        for i in (1..lines.len()).rev() {
+            let j = (next() % (i as u64 + 1)) as usize;
+            lines.swap(i, j);
+        }
+        match &original {
+            Some(o) if o.as_slice() == &*lines && o.iter().any(|l| *l != o[0]) => continue,
+            _ => break,
+        }
+    }
 }
 
 /// Natural, case-insensitive order standing in for QCollator (numeric mode, case-insensitive):
@@ -241,5 +278,29 @@ mod tests {
         assert_eq!(base('ø'), 'o');
         assert_eq!(base('æ'), 'æ');
         assert_eq!(Operation::from_index(5), Some(Operation::Reverse));
+    }
+
+    #[test]
+    fn shuffle_keeps_every_line_and_changes_the_order() {
+        let text: String = (0..200).map(|i| format!("line {i}\n")).collect();
+        let out = transform(&text, Operation::Shuffle);
+        assert_ne!(out, text, "the order changed");
+        assert!(out.ends_with('\n'));
+        let mut a: Vec<&str> = text.lines().collect();
+        let mut b: Vec<&str> = out.lines().collect();
+        a.sort();
+        b.sort();
+        assert_eq!(a, b, "same lines, same count");
+        // Two short lines always swap; identical lines stay as they are.
+        assert_eq!(transform("a\nb\n", Operation::Shuffle), "b\na\n");
+        assert_eq!(transform("x\nx\n", Operation::Shuffle), "x\nx\n");
+        assert_eq!(transform("", Operation::Shuffle), "");
+        // Same seed, same order (deterministic generator).
+        let mut p: Vec<u32> = (0..50).collect();
+        let mut q = p.clone();
+        shuffle_lines(&mut p, 7);
+        shuffle_lines(&mut q, 7);
+        assert_eq!(p, q);
+        assert_eq!(Operation::from_index(6), Some(Operation::Shuffle));
     }
 }

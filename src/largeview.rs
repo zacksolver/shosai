@@ -161,6 +161,7 @@ impl LargeTab {
             Operation::LongestFirst => ("Sorted longest first", Some(SortOrder::LongestFirst)),
             Operation::RemoveDuplicates => ("Removed duplicates (the file is now sorted)", None),
             Operation::Reverse => return Err("Reverse works in the editor only.".into()),
+            Operation::Shuffle => return Err("Shuffle works in the editor only.".into()),
         };
         let label = label.to_string();
         self.start("Sorting", move |p| {
@@ -326,6 +327,7 @@ impl LargeTab {
             // Keys (only when no text field has focus).
             if ui.ctx().memory(|m| m.focused().is_none()) {
                 let page = self.rows_visible.saturating_sub(2).max(1);
+                let before = self.current;
                 ui.input(|i| {
                     if i.key_pressed(Key::ArrowDown) { self.current = (self.current + 1).min(total.saturating_sub(1)); }
                     if i.key_pressed(Key::ArrowUp) { self.current = self.current.saturating_sub(1); }
@@ -340,10 +342,10 @@ impl LargeTab {
                     ui.ctx().copy_text(crate::lineindex::decode(&raw, index.is_latin1()));
                     self.pending_msg = Some(Ok(format!("Copied line {}", crate::app::group(self.current + 1))));
                 }
-                // Keep the current row on screen.
+                // Keep the current row on screen after a key moved it (the wheel and scrollbar move freely).
                 let cur = self.current as f64;
-                if cur < self.scroll { self.scroll = cur; }
-                if cur > self.scroll + self.rows_visible as f64 - 2.0 { self.scroll = cur - self.rows_visible as f64 + 2.0; }
+                if self.current != before && cur < self.scroll { self.scroll = cur; }
+                if self.current != before && cur > self.scroll + self.rows_visible as f64 - 2.0 { self.scroll = cur - self.rows_visible as f64 + 2.0; }
             }
             if ui.rect_contains_pointer(rect) {
                 let d = ui.input(|i| i.smooth_scroll_delta);
@@ -391,17 +393,30 @@ impl LargeTab {
                 }
                 ui.ctx().memory_mut(|m| m.surrender_focus(ui.ctx().memory(|m| m.focused()).unwrap_or(id)));
             }
-            // Scrollbar thumb.
+            // Scrollbar: wide enough to grab, click the track to jump, thumb follows the pointer.
             if total > self.rows_visible {
                 let h = rect.height();
-                let th = ((self.rows_visible as f64 / total as f64) as f32 * h).max(24.0);
+                let th = ((self.rows_visible as f64 / total as f64) as f32 * h).clamp(40.0_f32.min(h), h);
                 let y = rect.top() + (self.scroll / max.max(1.0)) as f32 * (h - th);
-                painter.rect_filled(Rect::from_min_size(Pos2::new(rect.right() - 9.0, y), Vec2::new(7.0, th)), CornerRadius::same(4), blend(theme.foreground(), theme.background(), 0.7));
-                let sb = Rect::from_min_max(Pos2::new(rect.right() - 12.0, rect.top()), rect.max);
-                let sresp = ui.interact(sb, id.with("sb"), Sense::drag());
-                if sresp.dragged() {
-                    self.scroll = (self.scroll + (sresp.drag_delta().y / h) as f64 * total as f64).clamp(0.0, max);
+                let sb = Rect::from_min_max(Pos2::new(rect.right() - 20.0, rect.top()), rect.max);
+                let sresp = ui.interact(sb, id.with("sb"), Sense::click_and_drag());
+                let hot = sresp.hovered() || sresp.dragged();
+                if let Some(p) = sresp.interact_pointer_pos() {
+                    if (sresp.clicked() || sresp.drag_started()) && (p.y < y || p.y > y + th) {
+                        let t = ((p.y - rect.top() - th / 2.0) / (h - th).max(1.0)).clamp(0.0, 1.0);
+                        self.scroll = t as f64 * max;
+                    }
                 }
+                if sresp.dragged() {
+                    self.scroll = (self.scroll + (sresp.drag_delta().y / (h - th).max(1.0)) as f64 * max).clamp(0.0, max);
+                }
+                let y = rect.top() + (self.scroll / max.max(1.0)) as f32 * (h - th);
+                if hot {
+                    painter.rect_filled(sb.shrink2(Vec2::new(2.0, 0.0)), CornerRadius::same(6), blend(theme.foreground(), theme.background(), 0.92));
+                }
+                let inset = if hot { 2.0 } else { 4.0 };
+                let col = blend(theme.foreground(), theme.background(), if hot { 0.45 } else { 0.68 });
+                painter.rect_filled(Rect::from_min_size(Pos2::new(sb.left() + inset, y), Vec2::new(20.0 - inset * 2.0, th)), CornerRadius::same(6), col);
             }
         }
 

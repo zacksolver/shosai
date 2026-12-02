@@ -28,5 +28,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-The fonts in `src/fonts/` (Anybody, Azeret Mono) are under the SIL Open Font License; see
-`src/fonts/*-OFL.txt`.
+The fonts in `assets/fonts/` (OpenMono Nerd, Anybody, Azeret Mono) are under the SIL Open Font
+License; see `assets/fonts/*-OFL.txt`. OpenMono is by Anomaly
+(<https://github.com/anomalyco/openmono>), built on Iosevka; its Nerd variant adds the Nerd Fonts
+icon sets (Material Design Icons and others, each under its own free licence).

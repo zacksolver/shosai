@@ -21,7 +21,7 @@ You need Rust (`rustup`, stable).
 bin/build      # target/release/shosai-v2
 bin/test       # unit tests + keyboard-driven window tests (headless)
 bin/shot out.png file.txt   # screenshot of the real window
-bin/install    # into ~/.local only, no sudo; does not touch the Qt Shosai
+bin/install    # into ~/.local only, no sudo; also links `shosai` and makes it the default for text/.md
 bin/uninstall
 ```
 
@@ -35,6 +35,10 @@ the window already there. `shosai-v2 --stats <file>` prints open time and memory
 - Sort / dedupe / cut on huge files keep CRLF line endings (the Qt app wrote LF).
 - Search in Latin-1 huge files finds accented text.
 - Settings live in `~/.config/shosai-v2/settings.json`.
+- Lines → Shuffle lines (Ctrl+Shift+R) puts the lines in a random order; Ctrl+Z undoes it.
+- Drop files onto the window to open them (native Wayland drop support; winit has none).
+- Wider scrollbar: click the track to jump, drag the thumb.
+- Font: OpenMono Nerd, bundled.
 
 ## Not ported yet
 
