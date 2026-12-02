@@ -570,7 +570,10 @@ pub fn show(
     let sb_rect = Rect::from_min_max(Pos2::new(rect.right() - scrollbar_w, rect.top()), rect.max);
 
     if response.drag_started() || response.clicked() || response.secondary_clicked() {
-        if let Some(p) = response.interact_pointer_pos() {
+        // egui reports a drag only once the pointer has moved a few pixels, so the current
+        // position is already past where the button went down: anchor at the press point.
+        let press = ui.input(|i| i.pointer.press_origin());
+        if let Some(p) = press.or_else(|| response.interact_pointer_pos()) {
             if sb_rect.contains(p) && total_rows as f64 > page {
                 // Clicking the track away from the thumb jumps there (thumb centred on the pointer).
                 let (ty, th) = thumb_geom(rect, page, total_rows, view.scroll_row, max_scroll);

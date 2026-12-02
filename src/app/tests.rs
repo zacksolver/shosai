@@ -417,3 +417,40 @@ fn empty_ime_preedits_are_dropped_unless_composing() {
     f.filter(&mut ev);
     assert_eq!(ev.len(), 2);
 }
+
+fn mouse(h: &mut Harness<'static, App>, p: egui::Pos2, pressed: Option<bool>) {
+    h.event(egui::Event::PointerMoved(p));
+    if let Some(pressed) = pressed {
+        h.event(egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+    }
+    h.step();
+}
+
+#[test]
+fn drag_selection_starts_where_the_button_went_down() {
+    let dir = scratch("dragsel");
+    let path = dir.join("text.txt");
+    std::fs::write(&path, (0..200).map(|i| format!("line {i} with a few more words to click on\n")).collect::<String>()).unwrap();
+    // The test window is 1100 x 760; both points are inside the text area.
+    let from = egui::pos2(180.0, 380.0);
+    let to = egui::pos2(420.0, 500.0);
+
+    // Where a plain click at `from` puts the caret.
+    let mut h = harness_with(vec![path.clone()], &dir);
+    mouse(&mut h, from, Some(true));
+    mouse(&mut h, from, Some(false));
+    let caret = edit(h.state()).buf.cursor;
+
+    // Press at `from`, drag to `to` in small steps, release.
+    let mut h = harness_with(vec![path], &dir);
+    mouse(&mut h, from, Some(true));
+    for k in 1..=12 {
+        let t = k as f32 / 12.0;
+        mouse(&mut h, from + (to - from) * t, None);
+    }
+    mouse(&mut h, to, Some(false));
+    let b = &edit(h.state()).buf;
+    assert!(b.has_selection(), "the drag selected something");
+    assert_eq!(b.anchor, caret, "selection anchored at the press point");
+    assert!(b.cursor > caret + 40, "selection reaches the drop point");
+}
