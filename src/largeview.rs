@@ -194,7 +194,7 @@ impl LargeTab {
         }
         let Some(index) = self.index.clone() else { return Err("Still reading the file.".into()) };
         let lines: Vec<u64> = self.marks.iter().copied().collect();
-        let out = std::env::temp_dir().join(format!("shosai-v2-marked-{}.txt", std::process::id()));
+        let out = std::env::temp_dir().join(format!("shosai-marked-{}.txt", std::process::id()));
         let o2 = out.clone();
         self.start("Copying", move |p| JobResult::Extracted(fileops::extract_lines(&index, &lines, &o2, p), o2.clone()));
         Ok((None, "Copying the marked lines…".into()))

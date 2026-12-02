@@ -1,5 +1,5 @@
-//! Shosai V2: the Shosai text editor rewritten in Rust (egui + a rope buffer).
-//! `shosai-v2 [files…]`, `--screenshot <png> [files…]`, `--stats <file>`.
+//! Shosai: the Shosai text editor rewritten in Rust (egui + a rope buffer).
+//! `shosai [files…]`, `--screenshot <png> [files…]`, `--stats <file>`.
 
 mod app;
 mod buffer;
@@ -62,13 +62,13 @@ fn main() {
                 let p = args.next().unwrap_or_default();
                 std::process::exit(stats(std::path::Path::new(&p)));
             }
-            "--screenshot" => screenshot = Some(PathBuf::from(args.next().unwrap_or_else(|| "shosai-v2.png".into()))),
+            "--screenshot" => screenshot = Some(PathBuf::from(args.next().unwrap_or_else(|| "shosai.png".into()))),
             "--version" => {
-                println!("shosai-v2 {}", env!("CARGO_PKG_VERSION"));
+                println!("shosai {}", env!("CARGO_PKG_VERSION"));
                 return;
             }
             "-h" | "--help" => {
-                println!("Usage: shosai-v2 [files…]\n       shosai-v2 --stats <file>\n       shosai-v2 --screenshot <out.png> [files…]");
+                println!("Usage: shosai [files…]\n       shosai --stats <file>\n       shosai --screenshot <out.png> [files…]");
                 return;
             }
             _ => files.push(PathBuf::from(a)),
@@ -97,7 +97,7 @@ fn main() {
     let icon = eframe::icon_data::from_png_bytes(&[]).ok();
     let mut viewport = egui::ViewportBuilder::default()
         .with_app_id(singleinstance::APP_ID)
-        .with_title("Shosai V2")
+        .with_title("Shosai")
         .with_inner_size([1180.0, 780.0])
         .with_min_inner_size([780.0, 520.0])
         .with_transparent(true)
@@ -107,27 +107,31 @@ fn main() {
     }
     let options = eframe::NativeOptions { viewport, ..Default::default() };
     let result = eframe::run_native(
-        "Shosai V2",
+        "Shosai",
         options,
         Box::new(move |cc| {
             let _ = ctx_slot.set(cc.egui_ctx.clone());
             // Files dropped on the window (winit only does this on X11).
             use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
+            let mut dnd = None;
             if let Ok(h) = cc.display_handle() {
                 if let RawDisplayHandle::Wayland(w) = h.as_raw() {
                     let ctx = cc.egui_ctx.clone();
-                    // SAFETY: the display belongs to this window and lives as long as the process.
-                    unsafe { waylanddnd::start(w.display.as_ptr(), drop_tx, move || ctx.request_repaint()) };
+                    // SAFETY: the display is live now, and App::on_exit stops the listener before
+                    // winit disconnects it.
+                    dnd = unsafe { waylanddnd::start(w.display.as_ptr(), drop_tx, move || ctx.request_repaint()) };
                 }
             }
-            Ok(Box::new(app::App::new(cc, files, rx, screenshot)))
+            let mut app = app::App::new(cc, files, rx, screenshot);
+            app.dnd = dnd;
+            Ok(Box::new(app))
         }),
     );
     if let Some(s) = socket {
         let _ = std::fs::remove_file(s);
     }
     if let Err(e) = result {
-        eprintln!("Shosai V2 could not open a window: {e}");
+        eprintln!("Shosai could not open a window: {e}");
         std::process::exit(1);
     }
 }

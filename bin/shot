@@ -5,4 +5,4 @@ set -eu
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 OUT="${1:?usage: bin/shot <out.png> [files…]}"
 shift
-SHOSAI_NEW_WINDOW=1 exec "$ROOT/target/release/shosai-v2" --screenshot "$OUT" "$@"
+SHOSAI_NEW_WINDOW=1 exec "$ROOT/target/release/shosai" --screenshot "$OUT" "$@"

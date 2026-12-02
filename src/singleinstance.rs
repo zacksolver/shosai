@@ -1,7 +1,7 @@
 //! One window per Hyprland workspace: a second launch on a workspace that already has a
-//! Shosai V2 window hands its files to that window and exits. Same scheme as the Qt app:
+//! Shosai window hands its files to that window and exits. Same scheme as the Qt app:
 //! ask Hyprland's socket for the active workspace and the clients on it, then talk to the
-//! other window's own socket ($XDG_RUNTIME_DIR/shosai-v2-<pid>.sock).
+//! other window's own socket ($XDG_RUNTIME_DIR/shosai-<pid>.sock).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::time::Duration;
 
-pub const APP_ID: &str = "shosai-v2";
+pub const APP_ID: &str = "shosai";
 
 fn runtime_dir() -> PathBuf {
     std::env::var("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(|_| std::env::temp_dir())
@@ -31,7 +31,7 @@ fn hypr_request(cmd: &str) -> Option<String> {
     Some(out)
 }
 
-/// The pid of another Shosai V2 window on `workspace`, from Hyprland's client list.
+/// The pid of another Shosai window on `workspace`, from Hyprland's client list.
 pub fn pick_window(clients_json: &str, workspace: i64, own_pid: u32) -> Option<u32> {
     let v: serde_json::Value = serde_json::from_str(clients_json).ok()?;
     v.as_array()?.iter().find_map(|c| {
@@ -102,9 +102,9 @@ mod tests {
     #[test]
     fn picks_a_window_on_the_same_workspace() {
         let j = r#"[{"class":"firefox","workspace":{"id":1},"pid":10},
-                   {"class":"shosai-v2","workspace":{"id":2},"pid":11},
-                   {"class":"shosai-v2","workspace":{"id":1},"pid":12},
-                   {"class":"shosai-v2","workspace":{"id":1},"pid":99}]"#;
+                   {"class":"shosai","workspace":{"id":2},"pid":11},
+                   {"class":"shosai","workspace":{"id":1},"pid":12},
+                   {"class":"shosai","workspace":{"id":1},"pid":99}]"#;
         assert_eq!(pick_window(j, 1, 99), Some(12));
         assert_eq!(pick_window(j, 3, 99), None);
         assert_eq!(pick_window(j, 2, 11), None);

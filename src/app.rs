@@ -99,6 +99,8 @@ enum Dialog {
 }
 
 pub struct App {
+    /// Wayland file-drop listener; stopped in `on_exit` while the display is still alive.
+    pub dnd: Option<crate::waylanddnd::Listener>,
     tabs: Vec<Tab>,
     current: usize,
     next_id: u64,
@@ -240,6 +242,7 @@ impl App {
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         let settings = Settings::load();
         let mut app = App {
+            dnd: None,
             tabs: Vec::new(),
             current: 0,
             next_id: 1,
@@ -876,6 +879,13 @@ impl eframe::App for App {
         [0.0, 0.0, 0.0, 0.0]
     }
 
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // winit frees the wl_display right after this; the drop listener must be gone first.
+        if let Some(mut l) = self.dnd.take() {
+            l.stop();
+        }
+    }
+
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = &root.ctx().clone();
         if self.theme.poll() {
@@ -938,7 +948,7 @@ impl eframe::App for App {
         // Title.
         let title = {
             let t = &self.tabs[self.current];
-            format!("{}{} — Shosai V2", if t.modified() { "● " } else { "" }, t.name())
+            format!("{}{} — Shosai", if t.modified() { "● " } else { "" }, t.name())
         };
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
 

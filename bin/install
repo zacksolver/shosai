@@ -1,6 +1,7 @@
 #!/bin/sh
-# Private install for this user only (~/.local, no sudo). Shosai V2 is the main Shosai:
-# `shosai` runs it, and it is the default app for text and Markdown files.
+# Private install for this user only (~/.local, no sudo): `shosai` in ~/.local/bin, a launcher
+# entry, the icon, and the default app for text and Markdown files. Replaces any older
+# Shosai install (the Qt app, or this app under its old name shosai-v2).
 set -eu
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 "$ROOT/bin/build"
@@ -9,21 +10,25 @@ BIN="$HOME/.local/bin"
 APPS="$HOME/.local/share/applications"
 ICONS="$HOME/.local/share/icons/hicolor/scalable/apps"
 mkdir -p "$BIN" "$APPS" "$ICONS"
-install -m755 "$ROOT/target/release/shosai-v2" "$BIN/shosai-v2"
-install -m644 "$ROOT/pkg/shosai-v2.svg" "$ICONS/shosai-v2.svg"
+
+# Leftovers of the old name.
+rm -f "$BIN/shosai-v2" "$APPS/shosai-v2.desktop" "$ICONS/shosai-v2.svg"
+[ -L "$BIN/shosai" ] && rm -f "$BIN/shosai"
+
+install -m755 "$ROOT/target/release/shosai" "$BIN/shosai"
+install -m644 "$ROOT/pkg/shosai.svg" "$ICONS/shosai.svg"
 # The launcher does not always inherit the shell PATH, so Exec gets the absolute path.
-sed "s|^Exec=.*|Exec=$BIN/shosai-v2 %F|" "$ROOT/pkg/shosai-v2.desktop" > "$APPS/shosai-v2.desktop"
-chmod 644 "$APPS/shosai-v2.desktop"
-ln -sf shosai-v2 "$BIN/shosai"
+sed "s|^Exec=.*|Exec=$BIN/shosai %F|" "$ROOT/pkg/shosai.desktop" > "$APPS/shosai.desktop"
+chmod 644 "$APPS/shosai.desktop"
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$APPS" >/dev/null 2>&1 || true
 command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" >/dev/null 2>&1 || true
 # Default app for plain text, Markdown and empty files.
 if command -v xdg-mime >/dev/null 2>&1; then
   for m in text/plain text/markdown text/x-markdown application/x-zerosize; do
-    xdg-mime default shosai-v2.desktop "$m"
+    xdg-mime default shosai.desktop "$m"
   done
 fi
-echo "Installed Shosai V2 for $USER only (default for text and .md files):"
-echo "  $BIN/shosai-v2  (and $BIN/shosai -> shosai-v2)"
-echo "  $APPS/shosai-v2.desktop"
-echo "  $ICONS/shosai-v2.svg"
+echo "Installed Shosai for $USER only (default for text and .md files):"
+echo "  $BIN/shosai"
+echo "  $APPS/shosai.desktop"
+echo "  $ICONS/shosai.svg"

@@ -1,9 +1,9 @@
-# Shosai V2
+# Shosai
 
 Shosai rewritten in Rust. Same editor, same keys, same Omarchy look, but built on a
 rope buffer that only draws the lines on screen, so big files stay fast **and editable**.
 
-| File | Lines | Before (Qt Shosai) | Shosai V2 |
+| File | Lines | Before (Qt Shosai) | Shosai (Rust) |
 |---|---|---|---|
 | 17 MB | 400,000 | opened read-only (over 8 MB) | editable; opens in 0.03 s, 58 MB memory |
 | 17 MB | 400,000 | — | typing at line 200,000: ~1 ms per key, worst frame 13 ms |
@@ -18,15 +18,15 @@ read-only view, where search, sort, remove duplicates and cut lines still work o
 You need Rust (`rustup`, stable).
 
 ```sh
-bin/build      # target/release/shosai-v2
+bin/build      # target/release/shosai
 bin/test       # unit tests + keyboard-driven window tests (headless)
 bin/shot out.png file.txt   # screenshot of the real window
 bin/install    # into ~/.local only, no sudo; also links `shosai` and makes it the default for text/.md
 bin/uninstall
 ```
 
-Run `shosai-v2 file…`. A second launch on the same Hyprland workspace hands its files to
-the window already there. `shosai-v2 --stats <file>` prints open time and memory as JSON.
+Run `shosai file…`. A second launch on the same Hyprland workspace hands its files to
+the window already there. `shosai --stats <file>` prints open time and memory as JSON.
 
 ## What changed from Shosai (Qt)
 
@@ -34,7 +34,7 @@ the window already there. `shosai-v2 --stats <file>` prints open time and memory
   incrementally, only as far as you scroll).
 - Sort / dedupe / cut on huge files keep CRLF line endings (the Qt app wrote LF).
 - Search in Latin-1 huge files finds accented text.
-- Settings live in `~/.config/shosai-v2/settings.json`.
+- Settings live in `~/.config/shosai/settings.json`.
 - Lines → Shuffle lines (Ctrl+Shift+R) puts the lines in a random order; Ctrl+Z undoes it.
 - Drop files onto the window to open them (native Wayland drop support; winit has none).
 - Wider scrollbar: click the track to jump, drag the thumb.

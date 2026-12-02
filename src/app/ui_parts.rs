@@ -92,7 +92,7 @@ impl App {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let t = &self.theme.theme;
                         let (crect, close) = ui.allocate_exact_size(Vec2::splat(26.0), egui::Sense::click());
-                        let close = close.on_hover_text("Close Shosai V2 (Ctrl+Q)");
+                        let close = close.on_hover_text("Close Shosai (Ctrl+Q)");
                         if close.hovered() {
                             ui.painter().rect_filled(crect, CornerRadius::same(4), t.danger().gamma_multiply(0.5));
                         }

@@ -1,8 +1,7 @@
 #!/bin/sh
 set -eu
-[ -L "$HOME/.local/bin/shosai" ] && rm -f "$HOME/.local/bin/shosai"
-rm -f "$HOME/.local/bin/shosai-v2" \
-      "$HOME/.local/share/applications/shosai-v2.desktop" \
-      "$HOME/.local/share/icons/hicolor/scalable/apps/shosai-v2.svg"
+rm -f "$HOME/.local/bin/shosai" "$HOME/.local/bin/shosai-v2" \
+      "$HOME/.local/share/applications/shosai.desktop" "$HOME/.local/share/applications/shosai-v2.desktop" \
+      "$HOME/.local/share/icons/hicolor/scalable/apps/shosai.svg" "$HOME/.local/share/icons/hicolor/scalable/apps/shosai-v2.svg"
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1 || true
-echo "Removed Shosai V2 from $HOME/.local (settings in ~/.config/shosai-v2 are untouched)."
+echo "Removed Shosai from $HOME/.local (settings in ~/.config/shosai are untouched)."

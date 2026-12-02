@@ -133,7 +133,7 @@ mod tests {
     #[test]
     fn atomic_write_replaces_and_keeps_mode() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("shosai-v2-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("shosai-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("x.sh");
         std::fs::write(&p, "old").unwrap();

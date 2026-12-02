@@ -1,7 +1,7 @@
 #!/bin/sh
-# Release build: target/release/shosai-v2
+# Release build: target/release/shosai
 set -eu
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 cd "$ROOT"
 cargo build --release
-echo "Built $ROOT/target/release/shosai-v2"
+echo "Built $ROOT/target/release/shosai"

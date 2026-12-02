@@ -4,11 +4,14 @@
 
 use std::collections::HashMap;
 use std::io::Read;
-use std::os::fd::AsFd;
+use std::os::fd::{AsFd, AsRawFd};
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
+use std::thread::JoinHandle;
 
-use wayland_client::backend::{Backend, ObjectId};
+use wayland_client::backend::{Backend, ObjectId, WaylandError};
 use wayland_client::protocol::wl_data_device::{self, WlDataDevice};
 use wayland_client::protocol::wl_data_device_manager::{self, DndAction, WlDataDeviceManager};
 use wayland_client::protocol::wl_data_offer::{self, WlDataOffer};
@@ -28,17 +31,48 @@ struct State {
     wake: Box<dyn Fn() + Send>,
 }
 
+/// The listener thread. [`Listener::stop`] must run while winit's `wl_display` is still alive
+/// (from `App::on_exit`): winit frees the display when the window closes, and a thread still
+/// reading from it, or destroying its objects on it, then crashes the process on exit.
+pub struct Listener {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Listener {
+    /// Asks the thread to finish and waits for it (it wakes at least every `POLL_MS`).
+    pub fn stop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+const POLL_MS: i32 = 100;
+
 /// Starts listening. `display` is the `wl_display*` the window lives on.
 ///
 /// # Safety
-/// `display` must be a live `wl_display` that outlives the process's use of it (winit keeps it
-/// open until the window closes).
-pub unsafe fn start(display: *mut std::ffi::c_void, tx: Sender<Vec<PathBuf>>, wake: impl Fn() + Send + 'static) {
+/// `display` must be a live `wl_display`, and the returned [`Listener`] must be stopped before
+/// winit disconnects it (i.e. before the window is destroyed).
+pub unsafe fn start(display: *mut std::ffi::c_void, tx: Sender<Vec<PathBuf>>, wake: impl Fn() + Send + 'static) -> Option<Listener> {
     let backend = unsafe { Backend::from_foreign_display(display.cast()) };
     let conn = Connection::from_backend(backend);
-    std::thread::Builder::new()
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    let thread = std::thread::Builder::new()
         .name("wayland-dnd".into())
         .spawn(move || {
+            // Belt and braces: never let this connection's state be torn down (that destroys
+            // its proxies on the shared display). The process is exiting when this matters.
+            std::mem::forget(conn.clone());
             let mut queue = conn.new_event_queue::<State>();
             let qh = queue.handle();
             let _registry = conn.display().get_registry(&qh, ());
@@ -47,13 +81,31 @@ pub unsafe fn start(display: *mut std::ffi::c_void, tx: Sender<Vec<PathBuf>>, wa
                 return;
             }
             let (Some(seat), Some(manager)) = (state.seat.clone(), state.manager.clone()) else {
-                eprintln!("Shosai V2: no wl_data_device_manager, so dropping files on the window is off.");
+                eprintln!("Shosai: no wl_data_device_manager, so dropping files on the window is off.");
                 return;
             };
             let _device = manager.get_data_device(&seat, &qh, ());
-            while queue.blocking_dispatch(&mut state).is_ok() {}
+            while !flag.load(Ordering::Relaxed) {
+                if queue.dispatch_pending(&mut state).is_err() {
+                    break;
+                }
+                let _ = conn.flush();
+                // Dropping the guard without reading cancels the read; that is how a timeout ends.
+                let Some(guard) = queue.prepare_read() else { continue };
+                let mut fd = libc::pollfd { fd: guard.connection_fd().as_raw_fd(), events: libc::POLLIN, revents: 0 };
+                // SAFETY: one valid pollfd, owned by this frame.
+                let ready = unsafe { libc::poll(&mut fd, 1, POLL_MS) };
+                if ready > 0 {
+                    match guard.read() {
+                        Ok(_) => {}
+                        Err(WaylandError::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                        Err(_) => break,
+                    }
+                }
+            }
         })
-        .ok();
+        .ok()?;
+    Some(Listener { stop, thread: Some(thread) })
 }
 
 /// Paths from a `text/uri-list` body (`file://` URIs only, percent-decoded).

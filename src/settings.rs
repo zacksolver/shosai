@@ -1,4 +1,4 @@
-//! View preferences, persisted as JSON in ~/.config/shosai-v2/settings.json.
+//! View preferences, persisted as JSON in ~/.config/shosai/settings.json.
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -42,7 +42,7 @@ fn path() -> PathBuf {
     let base = std::env::var("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".config"));
-    base.join("shosai-v2/settings.json")
+    base.join("shosai/settings.json")
 }
 
 impl Settings {
