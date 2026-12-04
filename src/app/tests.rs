@@ -603,3 +603,122 @@ fn touchpad_scrolls_faster_and_the_wheel_is_unchanged() {
     assert_eq!(dy(&events[0]), -30.0, "touchpad points are multiplied");
     assert_eq!(dy(&events[1]), -1.0, "a wheel notch is unchanged");
 }
+
+/// Shift+click at `p`; returns the scroll row painted just before the button went down.
+fn shift_click(h: &mut Harness<'static, App>, p: egui::Pos2) -> f64 {
+    h.event(egui::Event::ModifiersChanged(Modifiers::SHIFT));
+    h.event(egui::Event::PointerMoved(p));
+    h.step();
+    let shown = edit(h.state()).view.painted_row;
+    h.event(egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: true, modifiers: Modifiers::SHIFT });
+    h.step();
+    h.event(egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: false, modifiers: Modifiers::SHIFT });
+    h.event(egui::Event::ModifiersChanged(Modifiers::NONE));
+    h.step();
+    shown
+}
+
+fn copied(h: &mut Harness<'static, App>) -> String {
+    h.event(egui::Event::Copy);
+    h.step();
+    h.output().platform_output.commands.iter().find_map(|c| match c {
+        egui::OutputCommand::CopyText(t) => Some(t.clone()),
+        _ => None,
+    }).expect("something was copied")
+}
+
+/// The line a plain click at `p` hits with the text held still at `row`.
+fn line_on_screen(dir: &Path, row: f64, p: egui::Pos2) -> usize {
+    let mut still = harness_with(vec![dir.join("t.txt")], dir);
+    set_scroll(&mut still, row);
+    line_at(&mut still, p)
+}
+
+#[test]
+fn shift_click_while_the_text_still_scrolls_ends_on_the_line_that_was_shown() {
+    let (dir, path) = numbered("shiftglide", 2000);
+    for notches in [0, 1, 3, 10] {
+        let mut h = harness_with(vec![path.clone()], &dir);
+        let from = egui::pos2(200.0, 300.0);
+        set_scroll(&mut h, 95.0);
+        let start = line_at(&mut h, from);
+        for _ in 0..notches {
+            wheel(&mut h, -3.0, egui::MouseWheelUnit::Line);
+        }
+        // The click lands while the wheel's smooth scroll is still moving the text.
+        let to = egui::pos2(200.0, 600.0);
+        let shown = shift_click(&mut h, to);
+        let b = &edit(h.state()).buf;
+        let (a, c) = (b.line_of(b.anchor), b.line_of(b.cursor));
+        assert_eq!(a, start, "{notches} notches: anchor kept");
+        assert_eq!(c, line_on_screen(&dir, shown, to), "{notches} notches: ends on the line that was under the pointer");
+    }
+}
+
+#[test]
+fn select_lines_100_to_500_copies_exactly_those_401_lines() {
+    let (dir, path) = numbered("sel100", 2000);
+    let mut h = harness_with(vec![path], &dir);
+    key(&mut h, CTRL_SHIFT, Key::G);
+    h.step();
+    type_text(&mut h, "100");
+    key(&mut h, Modifiers::NONE, Key::Tab);
+    type_text(&mut h, "500");
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    h.step();
+    let t = copied(&mut h);
+    let lines: Vec<&str> = t.lines().collect();
+    assert_eq!(lines.len(), 401);
+    assert_eq!(lines[0], "line 99 some words here", "file line 100");
+    assert_eq!(lines[400], "line 499 some words here", "file line 500");
+    assert_eq!(h.state().status, "Copied 401 lines (100 to 500)");
+}
+
+#[test]
+fn a_long_gutter_drag_copies_every_line_from_the_pressed_to_the_released_one() {
+    let (dir, path) = numbered("gutterfar", 2000);
+    let mut h = harness_with(vec![path], &dir);
+    set_scroll(&mut h, 95.0);
+    let (from, to) = (egui::pos2(20.0, 300.0), egui::pos2(20.0, 400.0));
+    let first = line_at(&mut h, egui::pos2(200.0, 300.0));
+    mouse(&mut h, from, Some(true));
+    for k in 1..=10 {
+        mouse(&mut h, from + egui::vec2(0.0, 50.0 * k as f32), None);
+    }
+    for _ in 0..60 {
+        mouse(&mut h, egui::pos2(20.0, 800.0), None);
+    }
+    mouse(&mut h, to, None);
+    let shown = edit(h.state()).view.painted_row;
+    h.event(egui::Event::PointerButton { pos: to, button: egui::PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    h.step();
+    let t = copied(&mut h);
+    let last = line_on_screen(&dir, shown, egui::pos2(200.0, 400.0));
+    let lines: Vec<&str> = t.lines().collect();
+    assert_eq!(lines.len(), last - first + 1, "every line from {} to {}", first + 1, last + 1);
+    assert_eq!(lines[0], format!("line {first} some words here"));
+    assert_eq!(*lines.last().unwrap(), format!("line {last} some words here"));
+    assert_eq!(h.state().status, format!("Copied {} lines ({} to {})", last - first + 1, first + 1, last + 1));
+}
+
+#[test]
+fn releasing_a_drag_below_the_editor_ends_on_the_last_visible_line() {
+    let (dir, path) = numbered("edgerelease", 2000);
+    let mut h = harness_with(vec![path], &dir);
+    set_scroll(&mut h, 95.0);
+    let from = egui::pos2(200.0, 300.0);
+    mouse(&mut h, from, Some(true));
+    for k in 1..=10 {
+        mouse(&mut h, from + egui::vec2(0.0, 50.0 * k as f32), None);
+    }
+    // Over the status bar, below the editor: the text keeps scrolling until the release.
+    let below = egui::pos2(200.0, 755.0);
+    for _ in 0..5 {
+        mouse(&mut h, below, None);
+    }
+    let (_, last_shown) = edit(h.state()).view.shown_lines().unwrap();
+    h.event(egui::Event::PointerButton { pos: below, button: egui::PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    h.step();
+    let b = &edit(h.state()).buf;
+    assert_eq!(b.line_of(b.cursor), last_shown, "ends on the bottom line that was on screen");
+}

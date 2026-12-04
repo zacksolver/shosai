@@ -216,11 +216,18 @@ impl App {
         let TabKind::Edit(e) = &mut self.tabs[i].kind else { return };
         lang = e.language.clone();
         let mut copy = None;
+        let mut said = None;
         match what {
             "undo" => { e.buf.undo(); }
             "redo" => { e.buf.redo(); }
-            "cut" => copy = Some(crate::editops::cut(&mut e.buf)),
-            "copy" => copy = Some(crate::editops::copy_text(&e.buf)),
+            "cut" => {
+                said = Some(crate::editops::copy_summary(&e.buf, "Cut"));
+                copy = Some(crate::editops::cut(&mut e.buf));
+            }
+            "copy" => {
+                said = Some(crate::editops::copy_summary(&e.buf, "Copied"));
+                copy = Some(crate::editops::copy_text(&e.buf));
+            }
             "paste" => {
                 // egui only hands the clipboard over as a paste event; ask the editor to paste.
                 ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
@@ -242,6 +249,9 @@ impl App {
         }
         if let Some(t) = copy {
             self.copy_to_clipboard(t);
+        }
+        if let Some(m) = said {
+            self.say(m);
         }
     }
 
@@ -391,15 +401,26 @@ impl App {
                                     e.language = l.into();
                                     e.view.set_language(l);
                                 }
-                                ui.label(RichText::new(format!("{} lines", group(e.buf.len_lines() as u64))).color(subtle));
+                                // With a selection, its size takes the place of the file's line count.
+                                let sel = e.buf.selection().len();
+                                let total = format!("{} lines in the file", group(e.buf.len_lines() as u64));
+                                if sel > 0 {
+                                    let lines = e.buf.selected_lines();
+                                    let n = lines.end - lines.start;
+                                    let text = if n > 1 { format!("Sel {} lines", group(n as u64)) } else { format!("Sel {}", group(sel as u64)) };
+                                    ui.label(RichText::new(text).color(t.foreground())).on_hover_text(format!(
+                                        "Lines {} to {} selected, {} characters\n{total}",
+                                        group(lines.start as u64 + 1),
+                                        group(lines.end as u64),
+                                        group(sel as u64)
+                                    ));
+                                } else {
+                                    ui.label(RichText::new(format!("{} lines", group(e.buf.len_lines() as u64))).color(subtle));
+                                }
                                 let line = e.buf.line_of(e.buf.cursor);
                                 let col = e.buf.cursor - e.buf.line_start(line) + 1;
                                 if ui.add(egui::Label::new(RichText::new(format!("Ln {}, Col {}", group(line as u64 + 1), col)).color(subtle)).sense(egui::Sense::click())).on_hover_text("Go to line (Ctrl+G)").clicked() {
                                     self.dialog = Dialog::GoToLine(String::new());
-                                }
-                                let sel = e.buf.selection().len();
-                                if sel > 0 {
-                                    ui.label(RichText::new(format!("Sel {}", group(sel as u64))).color(subtle));
                                 }
                             }
                             TabKind::Large(l) => {

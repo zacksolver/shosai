@@ -365,7 +365,7 @@ impl App {
         for f in files {
             app.open_path(&f, false);
         }
-        // Screenshot states for checking screens: SHOSAI_SHOT="find:word,help,bookmark,goto:N".
+        // Screenshot states for checking screens: SHOSAI_SHOT="find:word,help,bookmark,goto:N,select:A-B".
         if app.screenshot.is_some() {
             for act in std::env::var("SHOSAI_SHOT").unwrap_or_default().split(',') {
                 let (a, arg) = act.split_once(':').unwrap_or((act, ""));
@@ -384,6 +384,17 @@ impl App {
                     "bookmark" => app.bookmark_all(),
                     "goto" => app.go_to_line(arg.parse().unwrap_or(1)),
                     "wrap" => app.settings.wrap = true,
+                    // select:A-B selects lines A to B, as Select lines (Ctrl+Shift+G) does.
+                    "select" => {
+                        let (x, y) = arg.split_once('-').unwrap_or((arg, arg));
+                        if let (Ok(x), Ok(y), Some(e)) = (x.parse::<usize>(), y.parse::<usize>(), app.tab().edit()) {
+                            let n = e.buf.len_lines();
+                            let (x, y) = (x.clamp(1, n) - 1, y.clamp(1, n) - 1);
+                            let span = e.buf.lines_span(x.min(y)..x.max(y) + 1);
+                            e.buf.select(span.start, span.end);
+                            editor::center_on_line(&e.buf, &mut e.view, x.max(y));
+                        }
+                    }
                     "source" => {
                         if let Some(e) = app.tab().edit() {
                             e.preview = false;

@@ -259,6 +259,17 @@ pub fn copy_text(b: &Buffer) -> String {
     }
 }
 
+/// What Copy / Cut takes, for the status bar: "Copied 401 lines (100 to 500)".
+pub fn copy_summary(b: &Buffer, verb: &str) -> String {
+    let lines = if b.has_selection() { b.selected_lines() } else { let l = b.line_of(b.cursor); l..l + 1 };
+    let n = lines.end - lines.start;
+    if n == 1 {
+        format!("{verb} line {}", lines.start + 1)
+    } else {
+        format!("{verb} {n} lines ({} to {})", lines.start + 1, lines.end)
+    }
+}
+
 pub fn cut(b: &mut Buffer) -> String {
     let t = copy_text(b);
     if b.has_selection() {

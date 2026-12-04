@@ -61,6 +61,13 @@ pub struct View {
     /// reports the drag a few frames later; if the text is still gliding from a scroll by then,
     /// a fresh hit test would anchor the selection on a different line.
     press_hit: Option<(Pos2, usize, usize)>,
+    /// The rows as last painted (buffer version, editor rect, rows). Clicks and drags are
+    /// hit-tested against these: they are what the user saw and pointed at. This frame's rows
+    /// may already have moved (a wheel or touchpad scroll, the drag auto-scroll), which put a
+    /// selection's ends one or more lines away from the lines under the pointer.
+    shown: Option<(u64, Rect, Vec<RowLayout>)>,
+    /// The scroll row of the last painted frame (what `shown` was laid out at).
+    pub painted_row: f64,
     pub cols_visible: usize,
     pub rows_visible: usize,
     pub has_focus: bool,
@@ -81,6 +88,15 @@ struct WrapMap {
 }
 
 impl View {
+    /// First and last line with at least half a row showing in the last painted frame.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn shown_lines(&self) -> Option<(usize, usize)> {
+        let (_, rect, rows) = self.shown.as_ref()?;
+        let h = rows.get(1).map(|r| r.y - rows[0].y).unwrap_or(rect.height());
+        let mut seen = rows.iter().filter(|r| r.y + h * 0.5 >= rect.top() && r.y + h * 0.5 <= rect.bottom()).map(|r| r.line);
+        let first = seen.next()?;
+        Some((first, seen.last().unwrap_or(first)))
+    }
     pub fn new(language: &str) -> Self {
         View {
             scroll_row: 0.0,
@@ -98,6 +114,8 @@ impl View {
             scrollbar_drag: None,
             last_click: None,
             press_hit: None,
+            shown: None,
+            painted_row: 0.0,
             cols_visible: 80,
             rows_visible: 30,
             has_focus: false,
@@ -308,6 +326,7 @@ fn style_format(kind: Option<Kind>, theme: &Theme, vivid: bool, font: &FontId, f
 }
 
 /// One visual row ready to paint and hit-test.
+#[derive(Clone)]
 struct RowLayout {
     line: usize,
     /// Char range of the row within the document.
@@ -456,6 +475,7 @@ pub fn show(
     let mut layouts: Vec<RowLayout> = Vec::new();
     let mut spans: Vec<(Range<usize>, Kind)> = Vec::new();
     let y_off = (view.scroll_row - first_row as f64) as f32 * row_h;
+    let painted_row = view.scroll_row;
     let mut row_idx = rows.first_row_of(first_line);
     for line in first_line..=last_line {
         let text = buf.line_text(line);
@@ -565,7 +585,13 @@ pub fn show(
     // ---- Mouse ----
     let pointer = ui.input(|i| i.pointer.interact_pos());
     let mods = ui.input(|i| i.modifiers);
+    // Rows as the user saw them (last painted frame) when the text has not changed since.
+    let shown = view.shown.take().filter(|(v, r, rows)| *v == buf.version && *r == rect && !rows.is_empty()).map(|(_, _, rows)| rows);
+    let on_screen: &[RowLayout] = shown.as_deref().unwrap_or(&layouts);
     let hit = |p: Pos2, layouts: &[RowLayout]| -> Option<(usize, usize)> {
+        // Past the top or bottom edge (a drag that auto-scrolls): the edge row the user can
+        // read (at least half of it shows), not a row laid out beyond the edge.
+        let p = if rect.y_range().contains(p.y) { p } else { Pos2::new(p.x, p.y.clamp(rect.top() + row_h * 0.5, rect.bottom() - row_h * 0.5)) };
         let l = layouts
             .iter()
             .min_by(|a, b| {
@@ -579,7 +605,7 @@ pub fn show(
     let sb_rect = Rect::from_min_max(Pos2::new(rect.right() - scrollbar_w, rect.top()), rect.max);
 
     if let Some(p) = ui.input(|i| if i.pointer.primary_pressed() { i.pointer.press_origin() } else { None }) {
-        view.press_hit = if rect.contains(p) { hit(p, &layouts).map(|(pos, line)| (p, pos, line)) } else { None };
+        view.press_hit = if rect.contains(p) { hit(p, on_screen).map(|(pos, line)| (p, pos, line)) } else { None };
     }
 
     if response.drag_started() || response.clicked() || response.secondary_clicked() {
@@ -597,7 +623,7 @@ pub fn show(
                 view.scrollbar_drag = Some(p.y);
             } else if response.secondary_clicked() {
                 out.context_menu = true;
-                if let Some((pos, _)) = hit(p, &layouts) {
+                if let Some((pos, _)) = hit(p, on_screen) {
                     let sel = buf.selection();
                     if !(sel.start <= pos && pos <= sel.end && buf.has_selection()) {
                         buf.set_cursor(pos, false);
@@ -607,7 +633,7 @@ pub fn show(
                 .press_hit
                 .filter(|(pp, _, _)| *pp == p)
                 .map(|(_, pos, line)| (pos, line))
-                .or_else(|| hit(p, &layouts))
+                .or_else(|| hit(p, on_screen))
             {
                 let now = Instant::now();
                 let clicks = match view.last_click {
@@ -702,7 +728,7 @@ pub fn show(
                     ui.ctx().request_repaint();
                 }
             }
-            if let Some((pos, line)) = hit(p, &layouts) {
+            if let Some((pos, line)) = hit(p, on_screen) {
                 match d {
                     Drag::Chars(a) => buf.select(a, pos),
                     Drag::Words(w) => {
@@ -862,6 +888,8 @@ pub fn show(
     }
     let _ = states_ready;
     view.wrap = wrap_map;
+    view.shown = Some((buf.version, rect, layouts));
+    view.painted_row = painted_row;
     out
 }
 
@@ -988,10 +1016,12 @@ fn handle_keys(ui: &mut egui::Ui, buf: &mut Buffer, view: &mut View, out: &mut O
             }
             Event::Ime(egui::ImeEvent::Commit(t)) if !read_only => buf.insert(&t, Coalesce::None),
             Event::Copy => {
+                out.status = Some(editops::copy_summary(buf, "Copied"));
                 let t = editops::copy_text(buf);
                 ui.ctx().copy_text(t);
             }
             Event::Cut if !read_only => {
+                out.status = Some(editops::copy_summary(buf, "Cut"));
                 let t = editops::cut(buf);
                 ui.ctx().copy_text(t);
             }
