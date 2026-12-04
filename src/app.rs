@@ -211,6 +211,18 @@ impl WheelZoom {
     }
 }
 
+/// A touchpad reports how far the fingers moved (points); egui scrolls that 1:1, which on a
+/// laptop touchpad, and more so on a scaled display, is far slower than the mouse wheel's 40
+/// points a notch. Mouse wheels report lines and are left alone.
+fn speed_up_touchpad(events: &mut [egui::Event], factor: f32) {
+    let factor = if factor.is_finite() { factor.clamp(0.25, 20.0) } else { 1.0 };
+    for e in events {
+        if let egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta, .. } = e {
+            *delta *= factor;
+        }
+    }
+}
+
 fn exact(ctx: &egui::Context, mods: Modifiers, key: Key) -> bool {
     ctx.input_mut(|i| {
         let pos = i.events.iter().position(|e| {
@@ -984,6 +996,7 @@ impl eframe::App for App {
         if steps != 0 {
             self.zoom(steps as f32);
         }
+        speed_up_touchpad(&mut raw.events, self.settings.touchpad_scroll_speed);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

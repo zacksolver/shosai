@@ -518,3 +518,88 @@ fn recent_files_are_remembered_and_the_status_bar_shows_the_selected_path() {
     assert_eq!(h.state().settings.recent, vec![a.clone()]);
     assert!(h.state().error.as_deref().unwrap_or("").contains("no file"));
 }
+
+fn wheel(h: &mut Harness<'static, App>, y: f32, unit: egui::MouseWheelUnit) {
+    let source = if unit == egui::MouseWheelUnit::Point { egui::MouseWheelSource::Trackpad } else { egui::MouseWheelSource::Wheel };
+    h.event(egui::Event::MouseWheel { unit, delta: egui::vec2(0.0, y), modifiers: Modifiers::NONE, phase: egui::TouchPhase::Move, source });
+}
+
+fn set_scroll(h: &mut Harness<'static, App>, row: f64) {
+    let cur = h.state().current;
+    if let TabKind::Edit(e) = &mut h.state_mut().tabs[cur].kind {
+        e.view.scroll_row = row;
+    }
+    h.step();
+}
+
+/// Which line a plain click at `p` puts the caret on.
+fn line_at(h: &mut Harness<'static, App>, p: egui::Pos2) -> usize {
+    mouse(h, p, Some(true));
+    mouse(h, p, Some(false));
+    let b = &edit(h.state()).buf;
+    b.line_of(b.cursor)
+}
+
+fn numbered(name: &str, lines: usize) -> (PathBuf, PathBuf) {
+    let dir = scratch(name);
+    let path = dir.join("t.txt");
+    std::fs::write(&path, (0..lines).map(|i| format!("line {i} some words here\n")).collect::<String>()).unwrap();
+    (dir, path)
+}
+
+#[test]
+fn a_long_drag_selects_from_the_pressed_line_to_the_released_line() {
+    let (dir, path) = numbered("longdrag", 1000);
+    let mut h = harness_with(vec![path], &dir);
+    let (from, to) = (egui::pos2(200.0, 300.0), egui::pos2(200.0, 400.0));
+    set_scroll(&mut h, 95.0);
+    let start = line_at(&mut h, from);
+    // Press, drag below the editor so it scrolls by itself for a while, come back, release.
+    mouse(&mut h, from, Some(true));
+    for k in 1..=10 {
+        mouse(&mut h, from + egui::vec2(0.0, 50.0 * k as f32), None);
+    }
+    for _ in 0..60 {
+        mouse(&mut h, egui::pos2(200.0, 800.0), None);
+    }
+    mouse(&mut h, to, None);
+    mouse(&mut h, to, Some(false));
+    let b = &edit(h.state()).buf;
+    let (a, c) = (b.line_of(b.anchor), b.line_of(b.cursor));
+    let end = line_at(&mut h, to);
+    assert_eq!(a, start, "anchored on the pressed line");
+    assert_eq!(c, end, "ends on the line under the release");
+    assert!(c > start + 100, "the drag scrolled far: {start}..{c}");
+}
+
+#[test]
+fn a_press_while_the_text_still_glides_anchors_on_the_line_that_was_under_it() {
+    let (dir, path) = numbered("glide", 1000);
+    let mut h = harness_with(vec![path], &dir);
+    let from = egui::pos2(200.0, 300.0);
+    set_scroll(&mut h, 40.0);
+    mouse(&mut h, from, Some(true));
+    let row = edit(h.state()).view.scroll_row;
+    // The text is still moving (a scroll gliding out) when egui decides this is a drag.
+    for k in 1..=5 {
+        wheel(&mut h, -3.0, egui::MouseWheelUnit::Line);
+        mouse(&mut h, from + egui::vec2(0.0, 30.0 * k as f32), None);
+    }
+    mouse(&mut h, from + egui::vec2(0.0, 150.0), Some(false));
+    assert!(edit(h.state()).view.scroll_row > row + 5.0, "the text moved after the press");
+    let anchor = { let b = &edit(h.state()).buf; b.line_of(b.anchor) };
+    // The line a click at `from` hits with the text held still where it was at the press.
+    let mut still = harness_with(vec![dir.join("t.txt")], &dir);
+    set_scroll(&mut still, row);
+    assert_eq!(anchor, line_at(&mut still, from), "anchored on the line under the press");
+}
+
+#[test]
+fn touchpad_scrolls_faster_and_the_wheel_is_unchanged() {
+    let ev = |unit, y: f32| egui::Event::MouseWheel { unit, delta: egui::vec2(0.0, y), modifiers: Modifiers::NONE, phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown };
+    let mut events = vec![ev(egui::MouseWheelUnit::Point, -10.0), ev(egui::MouseWheelUnit::Line, -1.0)];
+    speed_up_touchpad(&mut events, Settings::default().touchpad_scroll_speed);
+    let dy = |e: &egui::Event| match e { egui::Event::MouseWheel { delta, .. } => delta.y, _ => 0.0 };
+    assert_eq!(dy(&events[0]), -30.0, "touchpad points are multiplied");
+    assert_eq!(dy(&events[1]), -1.0, "a wheel notch is unchanged");
+}

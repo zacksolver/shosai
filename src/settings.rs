@@ -22,6 +22,8 @@ pub struct Settings {
     pub hover_menus: bool,
     /// Files opened lately, newest first (File → Recent files).
     pub recent: Vec<PathBuf>,
+    /// Touchpad scrolling is this many times faster than egui's 1:1 (the mouse wheel is not changed).
+    pub touchpad_scroll_speed: f32,
 }
 
 impl Default for Settings {
@@ -37,6 +39,7 @@ impl Default for Settings {
             md_preview: true,
             hover_menus: true,
             recent: Vec::new(),
+            touchpad_scroll_speed: 3.0,
         }
     }
 }

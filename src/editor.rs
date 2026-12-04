@@ -57,6 +57,10 @@ pub struct View {
     drag: Option<Drag>,
     scrollbar_drag: Option<f32>,
     last_click: Option<(Instant, Pos2, u32)>,
+    /// Where the primary button went down and the (char, line) under it at that moment. egui
+    /// reports the drag a few frames later; if the text is still gliding from a scroll by then,
+    /// a fresh hit test would anchor the selection on a different line.
+    press_hit: Option<(Pos2, usize, usize)>,
     pub cols_visible: usize,
     pub rows_visible: usize,
     pub has_focus: bool,
@@ -93,6 +97,7 @@ impl View {
             drag: None,
             scrollbar_drag: None,
             last_click: None,
+            press_hit: None,
             cols_visible: 80,
             rows_visible: 30,
             has_focus: false,
@@ -573,6 +578,10 @@ pub fn show(
     let in_gutter = |p: Pos2| p.x < text_rect.left() - cw * 0.3;
     let sb_rect = Rect::from_min_max(Pos2::new(rect.right() - scrollbar_w, rect.top()), rect.max);
 
+    if let Some(p) = ui.input(|i| if i.pointer.primary_pressed() { i.pointer.press_origin() } else { None }) {
+        view.press_hit = if rect.contains(p) { hit(p, &layouts).map(|(pos, line)| (p, pos, line)) } else { None };
+    }
+
     if response.drag_started() || response.clicked() || response.secondary_clicked() {
         // egui reports a drag only once the pointer has moved a few pixels, so the current
         // position is already past where the button went down: anchor at the press point.
@@ -594,7 +603,12 @@ pub fn show(
                         buf.set_cursor(pos, false);
                     }
                 }
-            } else if let Some((pos, line)) = hit(p, &layouts) {
+            } else if let Some((pos, line)) = view
+                .press_hit
+                .filter(|(pp, _, _)| *pp == p)
+                .map(|(_, pos, line)| (pos, line))
+                .or_else(|| hit(p, &layouts))
+            {
                 let now = Instant::now();
                 let clicks = match view.last_click {
                     Some((t, lp, n)) if now.duration_since(t) < Duration::from_millis(400) && lp.distance(p) < 6.0 => n % 3 + 1,
@@ -652,24 +666,29 @@ pub fn show(
             }
         }
     }
-    if response.dragged() {
-        if let (Some(start_y), Some(p)) = (view.scrollbar_drag, pointer) {
-            // The thumb follows the pointer one-to-one.
-            let (_, th) = thumb_geom(rect, page, total_rows, view.scroll_row, max_scroll);
-            let frac = (p.y - start_y) / (rect.height() - th).max(1.0);
-            view.scroll_row = (view.scroll_row + frac as f64 * max_scroll).clamp(0.0, max_scroll);
-            view.scrollbar_drag = Some(p.y);
+    // The release frame counts too: the text may have moved since the last drag frame.
+    let dragging = response.dragged();
+    if dragging || response.drag_stopped() {
+        if let Some(start_y) = view.scrollbar_drag {
+            if let (Some(p), true) = (pointer, dragging) {
+                // The thumb follows the pointer one-to-one.
+                let (_, th) = thumb_geom(rect, page, total_rows, view.scroll_row, max_scroll);
+                let frac = (p.y - start_y) / (rect.height() - th).max(1.0);
+                view.scroll_row = (view.scroll_row + frac as f64 * max_scroll).clamp(0.0, max_scroll);
+                view.scrollbar_drag = Some(p.y);
+            }
         } else if let (Some(d), Some(p)) = (view.drag.clone(), pointer) {
-            // Auto-scroll when dragging past the edges.
-            if p.y < rect.top() {
-                view.scroll_row = (view.scroll_row - 1.0).max(0.0);
-                ui.ctx().request_repaint();
-            } else if p.y > rect.bottom() {
-                view.scroll_row = (view.scroll_row + 1.0).min(max_scroll);
+            // Auto-scroll when dragging past the edges: the further past, the faster (rows per
+            // second, so the speed does not depend on the frame rate).
+            let past = if p.y < rect.top() { p.y - rect.top() } else if p.y > rect.bottom() { p.y - rect.bottom() } else { 0.0 };
+            if dragging && past != 0.0 {
+                let dt = ui.input(|i| i.stable_dt).clamp(0.001, 0.1) as f64;
+                let rows_per_sec = (12.0 + (past.abs() / row_h) as f64 * 12.0).min(400.0);
+                view.scroll_row = (view.scroll_row + past.signum() as f64 * rows_per_sec * dt).clamp(0.0, max_scroll);
                 ui.ctx().request_repaint();
             }
             // Without wrap, dragging past the left or right edge scrolls sideways.
-            if !opts.wrap && !matches!(d, Drag::Lines(_)) {
+            if dragging && !opts.wrap && !matches!(d, Drag::Lines(_)) {
                 let row_end = layouts
                     .iter()
                     .find(|l| p.y >= l.y && p.y < l.y + row_h)
