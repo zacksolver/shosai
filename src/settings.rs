@@ -1,7 +1,10 @@
 //! View preferences, persisted as JSON in ~/.config/shosai/settings.json.
 
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// How many files File → Recent files remembers.
+pub const RECENT_MAX: usize = 10;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -17,6 +20,8 @@ pub struct Settings {
     pub md_preview: bool,
     /// Rest the pointer on a menu title to open it.
     pub hover_menus: bool,
+    /// Files opened lately, newest first (File → Recent files).
+    pub recent: Vec<PathBuf>,
 }
 
 impl Default for Settings {
@@ -31,11 +36,13 @@ impl Default for Settings {
             auto_save: true,
             md_preview: true,
             hover_menus: true,
+            recent: Vec::new(),
         }
     }
 }
 
-fn path() -> PathBuf {
+/// Where the settings live (SHOSAI_SETTINGS overrides, for tests).
+pub fn path() -> PathBuf {
     if let Ok(p) = std::env::var("SHOSAI_SETTINGS") {
         return PathBuf::from(p);
     }
@@ -46,22 +53,59 @@ fn path() -> PathBuf {
 }
 
 impl Settings {
-    pub fn load() -> Self {
-        let mut s: Settings = std::fs::read_to_string(path())
+    pub fn load_from(p: &Path) -> Self {
+        let mut s: Settings = std::fs::read_to_string(p)
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or_default();
         s.font_size = s.font_size.clamp(8.0, 40.0);
         s.opacity = s.opacity.clamp(0.3, 1.0);
+        s.recent.truncate(RECENT_MAX);
         s
     }
-    pub fn save(&self) {
-        let p = path();
+    /// Puts `p` at the top of the recent files (once), keeping at most RECENT_MAX.
+    pub fn remember(&mut self, p: &Path) {
+        if self.recent.first().is_some_and(|f| f == p) {
+            return;
+        }
+        self.recent.retain(|f| f != p);
+        self.recent.insert(0, p.to_path_buf());
+        self.recent.truncate(RECENT_MAX);
+    }
+    pub fn forget(&mut self, p: &Path) {
+        self.recent.retain(|f| f != p);
+    }
+    /// Saves to `p` (the window keeps the path it loaded from).
+    pub fn save_to(&self, p: &Path) {
         if let Some(d) = p.parent() {
             let _ = std::fs::create_dir_all(d);
         }
         if let Ok(t) = serde_json::to_string_pretty(self) {
-            let _ = crate::fileio::atomic_write(&p, t.as_bytes());
+            let _ = crate::fileio::atomic_write(p, t.as_bytes());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recent_files_newest_first_no_duplicates_capped() {
+        let mut s = Settings::default();
+        for i in 0..15 {
+            s.remember(Path::new(&format!("/tmp/f{i}.txt")));
+        }
+        assert_eq!(s.recent.len(), RECENT_MAX);
+        assert_eq!(s.recent[0], Path::new("/tmp/f14.txt"));
+        s.remember(Path::new("/tmp/f10.txt"));
+        assert_eq!(s.recent[0], Path::new("/tmp/f10.txt"));
+        assert_eq!(s.recent.iter().filter(|p| *p == Path::new("/tmp/f10.txt")).count(), 1);
+        assert_eq!(s.recent.len(), RECENT_MAX);
+        s.forget(Path::new("/tmp/f10.txt"));
+        assert!(!s.recent.contains(&PathBuf::from("/tmp/f10.txt")));
+        // Old settings files without the list still load.
+        let old: Settings = serde_json::from_str(r#"{"wrap": true}"#).unwrap();
+        assert!(old.wrap && old.recent.is_empty());
     }
 }

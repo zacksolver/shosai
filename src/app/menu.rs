@@ -70,6 +70,8 @@ pub mod icon {
     pub const LINES: &str = "\u{f0278}"; // md-format_line_spacing
     pub const APP: &str = "\u{f06d3}"; // md-feather
     pub const HOVER: &str = "\u{f0e79}"; // md-arrow_up_down
+    pub const RECENT: &str = "\u{f02da}"; // md-history
+    pub const CLEAR: &str = "\u{f0b9c}"; // md-notification_clear_all
 }
 
 const ROW_H: f32 = 30.0;
@@ -132,6 +134,41 @@ pub fn item(ui: &mut egui::Ui, icon: &str, label: &str, shortcut: &str) -> bool 
     ui.painter().text(rect.left_center() + Vec2::new(36.0, 0.0), egui::Align2::LEFT_CENTER, label, FontId::proportional(13.5), label_c);
     paint_keys(ui, rect.right_center() - Vec2::new(8.0, 0.0), shortcut, &t, resp.hovered());
     resp.clicked()
+}
+
+/// A recent file: its name, then its folder in quieter text. Hover shows the full path.
+pub fn file_item(ui: &mut egui::Ui, icon: &str, name: &str, folder: &str, full: &str) -> bool {
+    let t = theme();
+    let (rect, resp) = row_rect(ui);
+    let label_c = paint_row_base(ui, rect, &resp, &t, icon);
+    let p = ui.painter();
+    let font = FontId::proportional(13.5);
+    let name_g = p.layout_no_wrap(name.to_string(), font, label_c);
+    let name_w = name_g.size().x;
+    let x0 = rect.left() + 36.0;
+    p.galley(egui::Pos2::new(x0, rect.center().y - name_g.size().y / 2.0), name_g, label_c);
+    // The folder fills what is left of the row, cut from the left so the end stays readable.
+    let room = rect.right() - 10.0 - (x0 + name_w + 12.0);
+    let folder_font = FontId::proportional(12.0);
+    let mut shown = folder.to_string();
+    while !shown.is_empty() && p.layout_no_wrap(shown.clone(), folder_font.clone(), t.subtle()).size().x > room {
+        let rest: String = shown.chars().skip(if shown.starts_with('…') { 2 } else { 1 }).collect();
+        shown = format!("…{rest}");
+        if shown.chars().count() <= 2 {
+            shown.clear();
+        }
+    }
+    if !shown.is_empty() {
+        p.text(rect.right_center() - Vec2::new(10.0, 0.0), egui::Align2::RIGHT_CENTER, shown, folder_font, t.subtle());
+    }
+    resp.on_hover_text(full).clicked()
+}
+
+/// A greyed line of text inside a menu (nothing to click).
+pub fn note(ui: &mut egui::Ui, text: &str) {
+    let t = theme();
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.min_rect().width().max(MIN_W), 26.0), egui::Sense::hover());
+    ui.painter().text(rect.left_center() + Vec2::new(36.0, 0.0), egui::Align2::LEFT_CENTER, text, FontId::proportional(12.5), t.subtle());
 }
 
 /// A setting with a toggle switch on the right. Clicking flips it; the menu stays open.

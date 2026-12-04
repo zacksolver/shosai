@@ -3,6 +3,7 @@
 
 use super::*;
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 use std::time::Instant;
 
 fn scratch(name: &str) -> PathBuf {
@@ -24,8 +25,13 @@ fn big_text(lines: usize) -> String {
     s
 }
 
+/// Tests run in parallel and share SHOSAI_SETTINGS; hold this from setting it until the
+/// window has read it.
+static SETTINGS_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn harness_with(files: Vec<PathBuf>, dir: &Path) -> Harness<'static, App> {
     // Settings go to the scratch folder, never the owner's config.
+    let _env = SETTINGS_ENV.lock().unwrap_or_else(|e| e.into_inner());
     unsafe { std::env::set_var("SHOSAI_SETTINGS", dir.join("settings.json")) };
     let (_tx, rx) = std::sync::mpsc::channel();
     let mut h = Harness::builder().with_size(Vec2::new(1100.0, 760.0)).build_eframe(move |cc| {
@@ -238,6 +244,7 @@ fn shuffle_three_files_at_once_and_dropped_files_open() {
         std::fs::write(f, &body).unwrap();
     }
     // Three files on the command line (what "Open with" passes for three selected files).
+    let env = SETTINGS_ENV.lock().unwrap_or_else(|e| e.into_inner());
     unsafe { std::env::set_var("SHOSAI_SETTINGS", dir.join("settings.json")) };
     let (tx, rx) = std::sync::mpsc::channel();
     let start = files.clone();
@@ -246,6 +253,7 @@ fn shuffle_three_files_at_once_and_dropped_files_open() {
         app.settings.auto_save = false;
         app
     });
+    drop(env);
     h.step();
     h.step();
     let open: Vec<_> = h.state().tabs.iter().filter_map(|t| t.path.clone()).collect();
@@ -474,4 +482,39 @@ fn dragging_down_the_line_numbers_selects_whole_lines() {
     assert_eq!(sel.end, b.line_start(b.line_of(sel.end)), "ends at a line start");
     assert!(b.line_of(sel.end) - b.line_of(sel.start) >= 3, "spans several lines");
     assert!(b.bookmarks.is_empty(), "a drag does not toggle a bookmark");
+}
+
+#[test]
+fn recent_files_are_remembered_and_the_status_bar_shows_the_selected_path() {
+    let dir = scratch("recent");
+    let a = dir.join("alpha.txt");
+    let b = dir.join("beta.md");
+    std::fs::write(&a, "alpha\n").unwrap();
+    std::fs::write(&b, "# beta\n").unwrap();
+    let mut h = harness_with(vec![a.clone(), b.clone()], &dir);
+    assert_eq!(h.state().settings.recent, vec![b.clone(), a.clone()], "newest first");
+
+    // The selected tab's full path is in the status bar, and follows tab switches.
+    // (Each tab also carries its path as a tooltip, so the shown one appears once more.)
+    let (ad, bd) = (a.display().to_string(), b.display().to_string());
+    let count = |h: &Harness<App>, p: &str| h.query_all_by_label(p).count();
+    assert_eq!(count(&h, &bd), count(&h, &ad) + 1, "beta's path shows while beta is selected");
+    key(&mut h, CTRL, Key::PageUp);
+    h.step();
+    assert_eq!(count(&h, &ad), count(&h, &bd) + 1, "alpha's path shows after switching to alpha");
+
+    // The list is saved: a new window lists both files, and reopening one moves it to the top.
+    drop(h);
+    let mut h = harness_with(vec![], &dir);
+    assert_eq!(h.state().settings.recent, vec![b.clone(), a.clone()], "kept across restarts");
+    h.state_mut().open_path(&a, false);
+    h.step();
+    assert_eq!(h.state().settings.recent, vec![a.clone(), b.clone()]);
+
+    // A file that is gone is dropped from the list when picked.
+    std::fs::remove_file(&b).unwrap();
+    h.state_mut().open_path(&b, false);
+    h.step();
+    assert_eq!(h.state().settings.recent, vec![a.clone()]);
+    assert!(h.state().error.as_deref().unwrap_or("").contains("no file"));
 }

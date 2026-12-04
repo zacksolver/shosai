@@ -35,6 +35,9 @@ the window already there. `shosai --stats <file>` prints open time and memory as
 - Sort / dedupe / cut on huge files keep CRLF line endings (the Qt app wrote LF).
 - Search in Latin-1 huge files finds accented text.
 - Settings live in `~/.config/shosai/settings.json`.
+- File → Recent files lists the last 10 files you opened (newest first; a file that is
+  gone drops off when picked). "Clear recent files" empties it.
+- The selected tab's full path shows in a strip under the tabs; click it to copy the path.
 - Lines → Shuffle lines (Ctrl+Shift+R) puts the lines in a random order; Ctrl+Z undoes it.
 - Drop files onto the window to open them (native Wayland drop support; winit has none).
 - Wider scrollbar: click the track to jump, drag the thumb.

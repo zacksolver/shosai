@@ -106,6 +106,8 @@ pub struct App {
     next_id: u64,
     settings: Settings,
     saved_settings: Settings,
+    /// Fixed at start, so the settings always go back to the file they came from.
+    settings_path: PathBuf,
     theme: ThemeWatcher,
     status: String,
     error: Option<String>,
@@ -313,13 +315,15 @@ impl App {
     pub fn new(cc: &eframe::CreationContext, files: Vec<PathBuf>, incoming: Receiver<Vec<PathBuf>>, screenshot: Option<PathBuf>) -> Self {
         install_fonts(&cc.egui_ctx);
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
-        let settings = Settings::load();
+        let settings_path = crate::settings::path();
+        let settings = Settings::load_from(&settings_path);
         let mut app = App {
             dnd: None,
             tabs: Vec::new(),
             current: 0,
             next_id: 1,
             saved_settings: settings.clone(),
+            settings_path,
             settings,
             theme: ThemeWatcher::new(),
             status: String::new(),
@@ -404,11 +408,14 @@ impl App {
         let path = fileio::absolute(path);
         if let Some(i) = self.tabs.iter().position(|t| t.path.as_deref() == Some(&path)) {
             self.current = i;
+            self.settings.remember(&path);
             return;
         }
         let meta = match std::fs::metadata(&path) {
             Ok(m) if m.is_file() => m,
             _ => {
+                // Moved or deleted since: drop it from File → Recent files.
+                self.settings.forget(&path);
                 self.fail(format!("There is no file at {}", path.display()));
                 return;
             }
@@ -453,7 +460,10 @@ impl App {
             self.tabs.push(tab);
             self.current = self.tabs.len() - 1;
         }
-        self.say(format!("Opened {} ({} lines) in {:.2} s", path.display(), group(lines), t0.elapsed().as_secs_f64()));
+        // The full path is always in the status bar now; the message names the file.
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        self.say(format!("Opened {name} ({} lines) in {:.2} s", group(lines), t0.elapsed().as_secs_f64()));
+        self.settings.remember(&path);
         self.find.key = None;
     }
 
@@ -484,7 +494,7 @@ impl App {
                     self.new_blank_tab();
                     self.open_path(&path, false);
                 }
-                self.say(format!("Created {}", path.display()));
+                self.say(format!("Created {}", path.file_name().unwrap_or_default().to_string_lossy()));
             }
             Err(e) => {
                 self.new_blank_tab();
@@ -594,6 +604,7 @@ impl App {
                     e.language = lang.into();
                     e.view.set_language(lang);
                     self.say(format!("Saved {} at {}", path.display(), chrono_like_now()));
+                    self.settings.remember(&path);
                     if self.quitting {
                         self.continue_quit();
                     }
@@ -665,6 +676,10 @@ impl App {
         }
         std::fs::rename(&old, &new).map_err(|e| format!("Could not rename: {e}"))?;
         tab.path = Some(new.clone());
+        if let Some(i) = self.settings.recent.iter().position(|p| *p == old) {
+            self.settings.recent[i] = new.clone();
+        }
+        let tab = &mut self.tabs[self.current];
         match &mut tab.kind {
             TabKind::Edit(e) => {
                 let lang = highlight::language_for(new_name, &e.buf.line_text(0));
@@ -1051,6 +1066,7 @@ impl eframe::App for App {
 
         self.menu_bar(root);
         self.tab_row(root);
+        self.path_bar(root);
         self.status_bar(root);
         self.find_bar(root);
         self.bookmark_bar(root);
@@ -1061,7 +1077,7 @@ impl eframe::App for App {
         }
 
         if self.settings != self.saved_settings && self.screenshot.is_none() {
-            self.settings.save();
+            self.settings.save_to(&self.settings_path);
             self.saved_settings = self.settings.clone();
         }
 

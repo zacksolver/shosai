@@ -34,6 +34,23 @@ impl App {
                                 if menu::item(ui, icon::SAVE_AS, "Save as…", "Ctrl+Shift+S") { this.save_as(); ui.close(); }
                             }
                             if menu::item(ui, icon::RENAME, "Rename file…", "Ctrl+R") { this.start_rename(); ui.close(); }
+                            menu::section(ui, "Recent files");
+                            if this.settings.recent.is_empty() {
+                                menu::note(ui, "Files you open show up here.");
+                            }
+                            let mut pick = None;
+                            for p in &this.settings.recent {
+                                let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                                let folder = p.parent().map(|d| tilde(d)).unwrap_or_default();
+                                if menu::file_item(ui, icon::RECENT, &name, &folder, &p.display().to_string()) {
+                                    pick = Some(p.clone());
+                                }
+                            }
+                            if let Some(p) = pick { this.open_path(&p, false); ui.close(); }
+                            if !this.settings.recent.is_empty() && menu::item(ui, icon::CLEAR, "Clear recent files", "") {
+                                this.settings.recent.clear();
+                                ui.close();
+                            }
                             menu::section(ui, "Saving");
                             menu::toggle(ui, icon::AUTOSAVE, &mut this.settings.auto_save, "Auto save", "");
                             menu::sep(ui);
@@ -290,6 +307,50 @@ impl App {
                 if let Some(i) = select { self.current = i; self.find.key = None; }
                 if let Some(i) = rename { self.current = i; self.start_rename(); }
                 if let Some(i) = close { self.close_tab(i); }
+            });
+    }
+
+    /// A slim strip under the tabs with the selected tab's full path. Click copies it.
+    pub(super) fn path_bar(&mut self, root: &mut egui::Ui) {
+        let fill = self.panel_fill(0.03);
+        let t = self.theme.theme.clone();
+        let path = self.tabs[self.current].path.clone();
+        egui::Panel::top("path")
+            .exact_size(24.0)
+            .frame(Frame::new().fill(fill).inner_margin(Margin { left: 14, right: 14, top: 0, bottom: 2 }))
+            .show(root, |ui| {
+                let (rect, resp) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click());
+                let p = ui.painter();
+                let y = rect.center().y;
+                p.text(egui::Pos2::new(rect.left() + 6.0, y), egui::Align2::CENTER_CENTER, menu::icon::OPEN, FontId::proportional(13.0), t.accent());
+                let font = FontId::proportional(12.5);
+                let x0 = rect.left() + 20.0;
+                let Some(path) = path else {
+                    p.text(egui::Pos2::new(x0, y), egui::Align2::LEFT_CENTER, "Untitled, not saved to a file yet", font, t.subtle());
+                    return;
+                };
+                // Folder in quiet text, file name in full colour; a long folder is cut from the left.
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let folder = path.parent().map(|d| format!("{}/", tilde(d).trim_end_matches('/'))).unwrap_or_default();
+                let hovered = resp.hovered();
+                let name_c = if hovered { t.accent() } else { t.foreground() };
+                let name_g = p.layout_no_wrap(name, font.clone(), name_c);
+                let room = (rect.width() - 20.0 - name_g.size().x).max(0.0);
+                let mut shown = folder;
+                while !shown.is_empty() && p.layout_no_wrap(shown.clone(), font.clone(), t.subtle()).size().x > room {
+                    let rest: String = shown.chars().skip(if shown.starts_with('…') { 2 } else { 1 }).collect();
+                    shown = if rest.is_empty() { String::new() } else { format!("…{rest}") };
+                }
+                let folder_g = p.layout_no_wrap(shown, font, t.subtle());
+                let fw = folder_g.size().x;
+                p.galley(egui::Pos2::new(x0, y - folder_g.size().y / 2.0), folder_g, t.subtle());
+                p.galley(egui::Pos2::new(x0 + fw, y - name_g.size().y / 2.0), name_g, name_c);
+                let full = path.display().to_string();
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &full));
+                if resp.on_hover_text(format!("{full}\nClick to copy the path")).clicked() {
+                    self.pending_copy = Some(full);
+                    self.say(format!("Copied the path of {}", self.tabs[self.current].name()));
+                }
             });
     }
 
@@ -911,6 +972,15 @@ impl App {
                 }
             }
         }
+    }
+}
+
+/// A path for people: the home folder shown as ~.
+pub(super) fn tilde(p: &Path) -> String {
+    let s = p.display().to_string();
+    match std::env::var("HOME") {
+        Ok(h) if !h.is_empty() && h != "/" && (s == h || s.starts_with(&format!("{h}/"))) => format!("~{}", &s[h.len()..]),
+        _ => s,
     }
 }
 
