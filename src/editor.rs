@@ -66,6 +66,10 @@ pub struct View {
     /// may already have moved (a wheel or touchpad scroll, the drag auto-scroll), which put a
     /// selection's ends one or more lines away from the lines under the pointer.
     shown: Option<(u64, Rect, Vec<RowLayout>)>,
+    /// The last drag selection: when it ended, where the pointer was, its drag kind (with the
+    /// anchor) and the buffer version. A touchpad drag ends when the finger lifts at the edge
+    /// of the pad; a new drag from that same spot soon after continues the selection.
+    drag_end: Option<(Instant, Pos2, Drag, u64)>,
     /// The scroll row of the last painted frame (what `shown` was laid out at).
     pub painted_row: f64,
     pub cols_visible: usize,
@@ -115,6 +119,7 @@ impl View {
             last_click: None,
             press_hit: None,
             shown: None,
+            drag_end: None,
             painted_row: 0.0,
             cols_visible: 80,
             rows_visible: 30,
@@ -636,6 +641,29 @@ pub fn show(
                 .or_else(|| hit(p, on_screen))
             {
                 let now = Instant::now();
+                // A touchpad drag (tap-and-drag) stops when the finger lifts at the edge of the
+                // pad; the next drag then starts where the pointer stayed. Continue the same
+                // selection instead of starting a new one there.
+                let resume = if response.drag_started() { view.drag_end.take() } else { None }.filter(|(t, ep, _, v)| {
+                    !mods.ctrl
+                        && !mods.shift
+                        && *v == buf.version
+                        && now.duration_since(*t) < Duration::from_millis(2500)
+                        && ep.distance(p) < row_h * 1.5
+                });
+                if let Some((_, _, d, _)) = resume {
+                    match &d {
+                        Drag::Chars(a) => buf.select(*a, pos),
+                        Drag::Words(w) => {
+                            let w2 = editops::word_at(buf, pos);
+                            if pos < w.start { buf.select(w.end, w2.start) } else { buf.select(w.start, w2.end.max(w.end)) }
+                        }
+                        Drag::Lines(a) => select_lines(buf, *a, line),
+                    }
+                    view.drag = Some(d);
+                    view.last_click = None;
+                    buf.goal_col = None;
+                } else {
                 let clicks = match view.last_click {
                     Some((t, lp, n)) if now.duration_since(t) < Duration::from_millis(400) && lp.distance(p) < 6.0 => n % 3 + 1,
                     _ => 1,
@@ -689,6 +717,7 @@ pub fn show(
                     }
                 }
                 buf.goal_col = None;
+                }
             }
         }
     }
@@ -741,6 +770,9 @@ pub fn show(
         }
     }
     if response.drag_stopped() {
+        if let (Some(d), Some(p)) = (view.drag.take(), pointer) {
+            view.drag_end = Some((Instant::now(), p, d, buf.version));
+        }
         view.drag = None;
         view.scrollbar_drag = None;
     }
