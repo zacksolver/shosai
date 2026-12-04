@@ -722,3 +722,42 @@ fn releasing_a_drag_below_the_editor_ends_on_the_last_visible_line() {
     let b = &edit(h.state()).buf;
     assert_eq!(b.line_of(b.cursor), last_shown, "ends on the bottom line that was on screen");
 }
+
+#[test]
+fn a_touchpad_drag_that_lifts_and_goes_on_keeps_the_selection_from_the_first_line() {
+    let (dir, path) = numbered("liftdrag", 2000);
+    let mut h = harness_with(vec![path], &dir);
+    set_scroll(&mut h, 395.0);
+    let from = egui::pos2(200.0, 200.0);
+    let start = line_at(&mut h, from);
+    // First stroke: press, drag down a few lines, the finger lifts (button released).
+    let mid = egui::pos2(200.0, 400.0);
+    mouse(&mut h, from, Some(true));
+    for k in 1..=8 {
+        mouse(&mut h, from + (mid - from) * (k as f32 / 8.0), None);
+    }
+    mouse(&mut h, mid, Some(false));
+    // A tap in between (some touchpads send one) and the second stroke from the same spot.
+    mouse(&mut h, mid, Some(true));
+    mouse(&mut h, mid, Some(false));
+    let to = egui::pos2(200.0, 650.0);
+    mouse(&mut h, mid, Some(true));
+    for k in 1..=8 {
+        mouse(&mut h, mid + (to - mid) * (k as f32 / 8.0), None);
+    }
+    mouse(&mut h, to, Some(false));
+    let b = &edit(h.state()).buf;
+    let (a, c) = (b.line_of(b.anchor), b.line_of(b.cursor));
+    assert_eq!(a, start, "the selection still starts on the first pressed line");
+    assert!(c > start + 15, "and reaches the end of the second stroke: {start}..{c}");
+
+    // A drag somewhere else is a new selection.
+    let far = egui::pos2(200.0, 150.0);
+    mouse(&mut h, far, Some(true));
+    for k in 1..=8 {
+        mouse(&mut h, far + egui::vec2(0.0, 12.0 * k as f32), None);
+    }
+    mouse(&mut h, far + egui::vec2(0.0, 96.0), Some(false));
+    let b = &edit(h.state()).buf;
+    assert_ne!(b.line_of(b.anchor), start, "a drag elsewhere starts afresh");
+}
