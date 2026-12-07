@@ -193,8 +193,8 @@ fn new_file_tabs_and_autosave() {
     key(&mut h, NONE, Key::Enter);
     type_text(&mut h, "x");
     assert_eq!(edit(h.state()).buf.line_text(1), "    x");
-    // Ctrl+W on a modified tab with autosave saves it, then closes.
-    key(&mut h, CTRL, Key::W);
+    // F9 on a modified tab with autosave saves it, then closes.
+    key(&mut h, NONE, Key::F9);
     assert_eq!(h.state().tabs.len(), 1);
     assert_eq!(std::fs::read_to_string(&a).unwrap(), "fn main() {\n    x\n}\n");
     std::fs::remove_dir_all(&dir).unwrap();
@@ -760,4 +760,32 @@ fn a_touchpad_drag_that_lifts_and_goes_on_keeps_the_selection_from_the_first_lin
     mouse(&mut h, far + egui::vec2(0.0, 96.0), Some(false));
     let b = &edit(h.state()).buf;
     assert_ne!(b.line_of(b.anchor), start, "a drag elsewhere starts afresh");
+}
+
+#[test]
+fn bookmark_every_match_has_no_line_limit() {
+    // 400k lines, 300k of them say "return": past the 100,000 the Find highlights stop at.
+    let dir = scratch("bookmark-all");
+    let path = dir.join("big.py");
+    std::fs::write(&path, big_text(400_000)).unwrap();
+    let mut h = harness_with(vec![path], &dir);
+    key(&mut h, CTRL, Key::F);
+    type_text(&mut h, "return");
+    key(&mut h, CTRL_SHIFT, Key::B);
+    assert_eq!(edit(h.state()).buf.bookmarks.len(), 300_000);
+    assert_eq!(edit(h.state()).buf.bookmarks.iter().next_back().copied(), Some(399_999));
+}
+
+#[test]
+fn f9_closes_the_tab_and_ctrl_w_does_not() {
+    let dir = scratch("f9");
+    let (a, b) = (dir.join("a.txt"), dir.join("b.txt"));
+    std::fs::write(&a, "a\n").unwrap();
+    std::fs::write(&b, "b\n").unwrap();
+    let mut h = harness_with(vec![a, b], &dir);
+    assert_eq!(h.state().tabs.len(), 2);
+    key(&mut h, CTRL, Key::W);
+    assert_eq!(h.state().tabs.len(), 2);
+    key(&mut h, NONE, Key::F9);
+    assert_eq!(h.state().tabs.len(), 1);
 }

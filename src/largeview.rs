@@ -151,7 +151,7 @@ impl LargeTab {
         let q = needle.to_string();
         self.searching = true;
         self.start("Searching", move |p| {
-            let r = fileops::search(&index, &q, SearchOptions { case_sensitive: case, whole_word: whole }, p);
+            let r = fileops::search(&index, &q, SearchOptions { case_sensitive: case, whole_word: whole, collect_lines: mark }, p);
             JobResult::Searched(r, mark)
         });
     }

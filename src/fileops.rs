@@ -24,7 +24,6 @@ use crate::lineindex::{LineIndex, count_newlines, decode, decode_prefix};
 pub type Progress<'a> = &'a dyn Fn(f64, &str) -> bool;
 
 pub const MAX_DISPLAY_MATCHES: usize = 5000;
-pub const MAX_MATCH_LINES: usize = 1_000_000;
 /// Bytes of a matching line kept for the result list.
 pub const MATCH_PREVIEW_BYTES: usize = 240;
 
@@ -665,18 +664,21 @@ pub fn remove_lines(path: &Path, lines: &[u64], progress: Progress) -> OpResult 
 pub struct SearchOptions {
     pub case_sensitive: bool,
     pub whole_word: bool,
+    /// Keep every matching line number in `match_lines` (for "mark all matches"), with no cap.
+    pub collect_lines: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SearchResult {
     /// The first `MAX_DISPLAY_MATCHES` matching lines: (line, first 240 bytes as text).
     pub matches: Vec<(u64, String)>,
-    /// The first `MAX_MATCH_LINES` matching line numbers (for "mark all matches").
+    /// Every matching line number, when `collect_lines` was asked for.
     pub match_lines: Vec<u64>,
     /// Every matching line, counted.
     pub total: u64,
-    /// More than `MAX_MATCH_LINES` lines matched.
+    /// More than `MAX_DISPLAY_MATCHES` lines matched, so `matches` holds only the first ones.
     pub truncated: bool,
+    collect_lines: bool,
     /// The search was cancelled; the fields hold what was found until then.
     pub cancelled: bool,
 }
@@ -689,11 +691,11 @@ impl SearchResult {
             let cut = text.len().min(MATCH_PREVIEW_BYTES);
             self.matches
                 .push((line, decode_prefix(&text[..cut], latin1)));
-        }
-        if self.match_lines.len() < MAX_MATCH_LINES {
-            self.match_lines.push(line);
         } else {
             self.truncated = true;
+        }
+        if self.collect_lines {
+            self.match_lines.push(line);
         }
     }
 }
@@ -891,7 +893,7 @@ pub fn search(
     options: SearchOptions,
     progress: Progress,
 ) -> io::Result<SearchResult> {
-    let mut result = SearchResult::default();
+    let mut result = SearchResult { collect_lines: options.collect_lines, ..Default::default() };
     // Lines never contain a newline, so a needle with one cannot match (as in the C++).
     if query.is_empty() || query.contains('\n') {
         return Ok(result);
@@ -990,6 +992,7 @@ mod tests {
             SearchOptions {
                 case_sensitive,
                 whole_word,
+                collect_lines: true,
             },
             &go,
         )

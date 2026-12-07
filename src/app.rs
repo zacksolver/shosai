@@ -963,7 +963,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+S", "Save"),
     ("Ctrl+Shift+S", "Save as"),
     ("Ctrl+R", "Rename the file"),
-    ("Ctrl+W", "Close the tab"),
+    ("F9", "Close the tab"),
     ("Ctrl+Tab / Ctrl+PgDn", "Next tab"),
     ("Ctrl+Shift+Tab / Ctrl+PgUp", "Previous tab"),
     ("Ctrl+Q", "Quit"),
@@ -1171,7 +1171,7 @@ impl App {
         if exact(ctx, CTRL, Key::S) { self.save_current(); }
         if exact(ctx, CTRL, Key::N) || exact(ctx, CTRL, Key::T) { self.new_file(); }
         if exact(ctx, CTRL, Key::O) { self.open_dialog(); }
-        if exact(ctx, CTRL, Key::W) { self.close_tab(self.current); }
+        if exact(ctx, NONE, Key::F9) { self.close_tab(self.current); }
         if exact(ctx, CTRL, Key::Q) { self.continue_quit(); }
         if exact(ctx, CTRL, Key::R) { self.start_rename(); }
         if exact(ctx, CTRL_SHIFT, Key::Tab) || exact(ctx, CTRL, Key::PageUp) {
@@ -1277,9 +1277,10 @@ impl App {
             }
             return;
         }
-        self.refresh_find(true);
-        let matches = self.find.matches.clone();
+        // Find highlights stop at FIND_LIMIT; bookmarking looks at every match in the file.
+        let (needle, case, whole) = (self.find.needle.clone(), self.find.case, self.find.whole);
         if let Some(e) = self.tab().edit() {
+            let matches = buffer::find_all(&e.buf.text(), &needle, case, whole, usize::MAX);
             let added = crate::editops::bookmark_matches(&mut e.buf, &matches);
             let total = e.buf.bookmarks.len();
             self.say(format!("Bookmarked {} more lines ({} in all).", group(added as u64), group(total as u64)));
