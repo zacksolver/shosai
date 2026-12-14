@@ -4,10 +4,10 @@ version = "2.0.0"
 edition = "2024"
 
 [dependencies]
-eframe = { version = "0.37", default-features = false, features = ["glow", "wayland", "x11", "default_fonts", "clipboard"] }
-egui_commonmark = "0.26.0"
+eframe = { version = "0.38", default-features = false, features = ["glow", "wayland", "x11", "default_fonts", "clipboard"] }
+egui_commonmark = "0.27.0"
 # Colour emoji (Noto Color Emoji from the system) in the editor and the UI.
-epaint = { version = "0.37", features = ["color_fonts"] }
+epaint = { version = "0.38", features = ["color_fonts"] }
 memchr = "2.8.3"
 png = "0.18.1"
 pulldown-cmark = "0.13.6"
@@ -22,4 +22,4 @@ raw-window-handle = "0.6"
 libc = "0.2"
 
 [dev-dependencies]
-egui_kittest = { version = "0.37", features = ["eframe"] }
+egui_kittest = { version = "0.38", features = ["eframe"] }
