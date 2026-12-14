@@ -47,6 +47,10 @@ pub struct View {
     pub reveal_cursor: bool,
     /// Ctrl+click line anchor (whole-line selection with Shift+click).
     pub line_anchor: Option<usize>,
+    /// The line of the last plain click. Find next/previous and Go to line move the caret
+    /// without replacing it, so Shift+click selects from the clicked line to the one found.
+    /// Typing or moving the caret with the keyboard drops it.
+    pub click_anchor: Option<usize>,
     pub indent_unit: String,
     hl_states: Vec<LineState>,
     hl_valid: usize,
@@ -101,12 +105,18 @@ impl View {
         let first = seen.next()?;
         Some((first, seen.last().unwrap_or(first)))
     }
+    /// Top of the painted row that shows `line`, if it is on screen.
+    #[cfg(test)]
+    pub fn line_y(&self, line: usize) -> Option<f32> {
+        self.shown.as_ref()?.2.iter().find(|r| r.line == line).map(|r| r.y)
+    }
     pub fn new(language: &str) -> Self {
         View {
             scroll_row: 0.0,
             scroll_x: 0.0,
             reveal_cursor: true,
             line_anchor: None,
+            click_anchor: None,
             indent_unit: "    ".into(),
             hl_states: vec![0],
             hl_valid: 0,
@@ -680,7 +690,7 @@ pub fn show(
                     out.status = Some(if added { format!("Bookmarked line {}", line + 1) } else { format!("Removed the bookmark on line {}", line + 1) });
                     view.drag = None;
                 } else if mods.ctrl && mods.shift {
-                    let from = view.line_anchor.unwrap_or_else(|| buf.line_of(buf.cursor));
+                    let from = view.line_anchor.unwrap_or_else(|| anchor_line(buf));
                     view.line_anchor = Some(from);
                     select_lines(buf, from, line);
                     view.drag = Some(Drag::Lines(from));
@@ -690,9 +700,14 @@ pub fn show(
                     out.status = Some(format!("Line {} marked. Shift+click another line to select the lines between.", line + 1));
                     view.drag = None;
                 } else if mods.shift {
-                    if let Some(a) = view.line_anchor {
-                        select_lines(buf, a, line);
-                        view.drag = Some(Drag::Lines(a));
+                    // Shift+click on another line selects whole lines, both ends included: the
+                    // line the selection started on through the clicked line. A character range
+                    // there would cut the first and last lines (an email split in two, or the
+                    // last line left out when the click lands at its start).
+                    let from = range_start_line(buf, view);
+                    if view.line_anchor.is_some() || from != line {
+                        select_lines(buf, from, line);
+                        view.drag = Some(Drag::Lines(from));
                     } else {
                         let a = buf.anchor;
                         buf.select(a, pos);
@@ -700,6 +715,7 @@ pub fn show(
                     }
                 } else {
                     view.line_anchor = None;
+                    view.click_anchor = if clicks == 1 { Some(line) } else { None };
                     match clicks {
                         2 => {
                             let w = editops::word_at(buf, pos);
@@ -923,6 +939,28 @@ pub fn show(
     view.shown = Some((buf.version, rect, layouts));
     view.painted_row = painted_row;
     out
+}
+
+/// The line a selection grows from: the caret's line, or for a selection the line at its
+/// anchor end (a whole-line selection made upwards is anchored at the next line's start).
+fn anchor_line(buf: &Buffer) -> usize {
+    if !buf.has_selection() {
+        return buf.line_of(buf.cursor);
+    }
+    let lines = buf.selected_lines();
+    if buf.anchor > buf.cursor { lines.end - 1 } else { lines.start }
+}
+
+/// The line a Shift+click or Shift+Enter in Go to line selects from: the Ctrl+click mark,
+/// else the last plain click, else the selection's anchor end (or the caret's line).
+pub fn range_start_line(buf: &Buffer, view: &View) -> usize {
+    view.line_anchor.or(view.click_anchor).unwrap_or_else(|| anchor_line(buf))
+}
+
+/// Selects whole lines from `range_start_line` through `line` (Go to line, Shift+Enter).
+pub fn select_to_line(buf: &mut Buffer, view: &mut View, line: usize) {
+    let from = range_start_line(buf, view);
+    select_lines(buf, from, line);
 }
 
 fn select_lines(buf: &mut Buffer, a: usize, b: usize) {
@@ -1183,8 +1221,10 @@ fn handle_keys(ui: &mut egui::Ui, buf: &mut Buffer, view: &mut View, out: &mut O
         if buf.version != before {
             out.changed = true;
             view.line_anchor = None;
+            view.click_anchor = None;
             view.reveal_cursor = true;
         } else if (buf.cursor, buf.anchor) != cur_before {
+            view.click_anchor = None;
             view.reveal_cursor = true;
         }
     }

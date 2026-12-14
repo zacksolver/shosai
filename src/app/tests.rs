@@ -649,7 +649,8 @@ fn shift_click_while_the_text_still_scrolls_ends_on_the_line_that_was_shown() {
         let to = egui::pos2(200.0, 600.0);
         let shown = shift_click(&mut h, to);
         let b = &edit(h.state()).buf;
-        let (a, c) = (b.line_of(b.anchor), b.line_of(b.cursor));
+        // Shift+click on another line selects whole lines: the pressed line through the clicked one.
+        let (a, c) = (b.selected_lines().start, b.selected_lines().end - 1);
         assert_eq!(a, start, "{notches} notches: anchor kept");
         assert_eq!(c, line_on_screen(&dir, shown, to), "{notches} notches: ends on the line that was under the pointer");
     }
@@ -788,4 +789,146 @@ fn f9_closes_the_tab_and_ctrl_w_does_not() {
     assert_eq!(h.state().tabs.len(), 2);
     key(&mut h, NONE, Key::F9);
     assert_eq!(h.state().tabs.len(), 1);
+}
+
+fn emails(name: &str, n: usize) -> (PathBuf, PathBuf) {
+    let dir = scratch(name);
+    let path = dir.join("t.txt");
+    std::fs::write(&path, (1..=n).map(|i| format!("person{i}@example{}.com\n", i % 97)).collect::<String>()).unwrap();
+    (dir, path)
+}
+
+fn click_mods(h: &mut Harness<'static, App>, p: egui::Pos2, m: Modifiers) {
+    h.event(egui::Event::ModifiersChanged(m));
+    h.event(egui::Event::PointerMoved(p));
+    h.step();
+    h.event(egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: true, modifiers: m });
+    h.step();
+    h.event(egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: false, modifiers: m });
+    h.event(egui::Event::ModifiersChanged(Modifiers::NONE));
+    h.step();
+}
+
+/// Line `n` (1-based) of the `emails` file, as the pointer sees it with the view scrolled so
+/// that line sits on the third row.
+fn row_of(h: &mut Harness<'static, App>, n: usize) -> egui::Pos2 {
+    set_scroll(h, (n - 3) as f64);
+    let y = edit(h.state()).view.line_y(n - 1).expect("line on screen");
+    egui::pos2(110.0, y + 5.0)
+}
+
+/// Copies after: start-click on line `a` (with `first` modifiers), scroll far, Shift+click line `b`
+/// at the x given (start of the line, middle, past the end), then Ctrl+C.
+fn range_copy(dir: &Path, path: &Path, first: Modifiers, a: usize, b: usize, x: f32) -> (String, String) {
+    let mut h = harness_with(vec![path.to_path_buf()], dir);
+    let p = row_of(&mut h, a);
+    click_mods(&mut h, egui::pos2(x, p.y), first);
+    // Scroll there with the wheel, the way a hand does it, then let it settle.
+    let notches = (b as f32 - a as f32) / 3.0;
+    for _ in 0..notches.abs() as usize { wheel(&mut h, -notches.signum() * 1.0, egui::MouseWheelUnit::Line); h.step(); }
+    for _ in 0..30 { h.step(); }
+    let q = row_of(&mut h, b);
+    click_mods(&mut h, egui::pos2(x, q.y), Modifiers::SHIFT);
+    let t = copied(&mut h);
+    (t, h.state().status.clone())
+}
+
+#[test]
+fn click_then_shift_click_copies_whole_lines_a_to_b() {
+    let (dir, path) = emails("rangecopy", 10_000);
+    let all = std::fs::read_to_string(&path).unwrap();
+    let want = |a: usize, b: usize| all.lines().skip(a.min(b) - 1).take(a.abs_diff(b) + 1).map(|l| format!("{l}\n")).collect::<String>();
+    // x = 70 is the start of the text, 150 the middle of an address, 600 past its end.
+    for first in [Modifiers::NONE, Modifiers::CTRL] {
+        for x in [70.0, 150.0, 600.0] {
+            for (a, b) in [(200, 700), (2000, 7000), (700, 200)] {
+                let (t, status) = range_copy(&dir, &path, first, a, b, x);
+                assert_eq!(t, want(a, b), "first={first:?} x={x} {a}..{b}");
+                let (lo, hi) = (a.min(b), a.max(b));
+                assert_eq!(status, format!("Copied {} lines ({lo} to {hi})", hi - lo + 1));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_partial_copy_says_so() {
+    let mut b = crate::buffer::Buffer::new("one\ntwo\nthree\n");
+    b.select(1, 9);
+    assert_eq!(crate::editops::copy_summary(&b, "Copied"), "Copied 3 lines (1 to 3), part of the first and last line");
+    b.select(0, 8);
+    assert_eq!(crate::editops::copy_summary(&b, "Copied"), "Copied 2 lines (1 to 2)");
+    b.select(0, 7);
+    assert_eq!(crate::editops::copy_summary(&b, "Copied"), "Copied 2 lines (1 to 2)");
+}
+
+/// The owner's flow: a list with `^^` markers on lines 1798 and 5001. Find `^^`, click the
+/// line under the first marker, Find next (to the second marker), Shift+click the line above
+/// it: the selection is that click's line through the Shift+clicked line, not the found `^^`.
+#[test]
+fn click_find_next_then_shift_click_selects_from_the_clicked_line() {
+    let dir = scratch("findrange");
+    let path = dir.join("t.txt");
+    let lines: Vec<String> = (1..=8795).map(|i| if i == 1798 || i == 5001 { "^^".to_string() } else { format!("person{i}@mail{}.com", i % 31) }).collect();
+    std::fs::write(&path, lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
+    let want: String = lines[1798..5000].iter().map(|l| format!("{l}\n")).collect(); // lines 1799..=5000
+    for first in [Modifiers::NONE, Modifiers::CTRL] {
+        for x in [70.0, 150.0, 600.0] {
+            let mut h = harness_with(vec![path.clone()], &dir);
+            key(&mut h, Modifiers::CTRL, Key::F);
+            type_text(&mut h, "^^");
+            h.step();
+            let p = row_of(&mut h, 1799);
+            click_mods(&mut h, egui::pos2(x, p.y), first);
+            key(&mut h, Modifiers::NONE, Key::F3);
+            for _ in 0..5 { h.step(); }
+            { let b = &edit(h.state()).buf; assert_eq!(b.line_of(b.cursor), 5000, "find next went to the second ^^ (line 5001)"); }
+            let q = row_of(&mut h, 5000);
+            click_mods(&mut h, egui::pos2(x, q.y), Modifiers::SHIFT);
+            let t = copied(&mut h);
+            assert_eq!(t, want, "first={first:?} x={x}");
+            assert_eq!(h.state().status, "Copied 3202 lines (1799 to 5000)");
+        }
+    }
+}
+
+#[test]
+fn a_keyboard_move_after_a_click_makes_shift_click_grow_from_the_caret() {
+    let (dir, path) = emails("kbanchor", 500);
+    let mut h = harness_with(vec![path], &dir);
+    let p = row_of(&mut h, 100);
+    click_mods(&mut h, egui::pos2(150.0, p.y), Modifiers::NONE);
+    for _ in 0..3 { key(&mut h, Modifiers::NONE, Key::ArrowDown); }
+    let q = row_of(&mut h, 120);
+    click_mods(&mut h, egui::pos2(150.0, q.y), Modifiers::SHIFT);
+    let r = edit(h.state()).buf.selected_lines();
+    assert_eq!((r.start + 1, r.end), (103, 120), "from the caret's line after the arrow keys");
+}
+
+#[test]
+fn click_then_go_to_line_selects_the_range_with_shift_enter_or_shift_click() {
+    let (dir, path) = emails("gotorange", 10_000);
+    let all = std::fs::read_to_string(&path).unwrap();
+    let want: String = all.lines().skip(1999).take(4001).map(|l| format!("{l}\n")).collect(); // 2000..=6000
+    for how in ["shift-enter", "enter-then-shift-click"] {
+        let mut h = harness_with(vec![path.clone()], &dir);
+        let p = row_of(&mut h, 2000);
+        click_mods(&mut h, egui::pos2(150.0, p.y), Modifiers::NONE);
+        key(&mut h, Modifiers::CTRL, Key::G);
+        h.step();
+        type_text(&mut h, "6000");
+        if how == "shift-enter" {
+            key(&mut h, Modifiers::SHIFT, Key::Enter);
+            h.step();
+            assert_eq!(h.state().status, "Selected 4,001 lines (2,000 to 6,000)");
+        } else {
+            key(&mut h, Modifiers::NONE, Key::Enter);
+            for _ in 0..3 { h.step(); }
+            { let b = &edit(h.state()).buf; assert_eq!(b.line_of(b.cursor), 5999, "went to line 6000"); }
+            let y = edit(h.state()).view.line_y(5999).expect("line 6000 on screen");
+            click_mods(&mut h, egui::pos2(150.0, y + 5.0), Modifiers::SHIFT);
+        }
+        assert_eq!(copied(&mut h), want, "{how}");
+        assert_eq!(h.state().status, "Copied 4001 lines (2000 to 6000)");
+    }
 }

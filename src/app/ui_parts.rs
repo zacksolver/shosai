@@ -744,9 +744,14 @@ impl App {
                     ui.heading("Go to line");
                     let r = ui.add(egui::TextEdit::singleline(text).hint_text("Line number").desired_width(220.0));
                     focus_once(&r);
+                    let from = self.tabs[self.current].edit().map(|e| editor::range_start_line(&e.buf, &e.view) + 1);
+                    if let Some(from) = from {
+                        ui.label(RichText::new(format!("Enter: go there    Shift+Enter: select from line {} to there", group(from as u64))).color(t.subtle()).size(12.0));
+                    }
                     if ui.input(|i| i.key_pressed(Key::Enter)) {
+                        let select = ui.input(|i| i.modifiers.shift);
                         let n: u64 = text.replace([',', ' ', '.'], "").parse().unwrap_or(0);
-                        self.go_to_line(n);
+                        self.go_to_line_selecting(n, select);
                         keep = false;
                     }
                 });
@@ -975,6 +980,11 @@ impl App {
     }
 
     pub(super) fn go_to_line(&mut self, n: u64) {
+        self.go_to_line_selecting(n, false);
+    }
+
+    /// Go to line `n`; with `select`, also select whole lines from the clicked line to it.
+    pub(super) fn go_to_line_selecting(&mut self, n: u64, select: bool) {
         let i = self.current;
         match &mut self.tabs[i].kind {
             TabKind::Edit(e) => {
@@ -983,6 +993,13 @@ impl App {
                     return self.fail(format!("Use a line number from 1 to {}", group(total)));
                 }
                 let l = (n - 1) as usize;
+                if select {
+                    editor::select_to_line(&mut e.buf, &mut e.view, l);
+                    let r = e.buf.selected_lines();
+                    let msg = format!("Selected {} lines ({} to {})", group((r.end - r.start) as u64), group(r.start as u64 + 1), group(r.end as u64));
+                    editor::center_on_line(&e.buf, &mut e.view, l);
+                    return self.say(msg);
+                }
                 let p = e.buf.line_start(l);
                 e.buf.set_cursor(p, false);
                 editor::center_on_line(&e.buf, &mut e.view, l);

@@ -264,10 +264,21 @@ pub fn copy_summary(b: &Buffer, verb: &str) -> String {
     let lines = if b.has_selection() { b.selected_lines() } else { let l = b.line_of(b.cursor); l..l + 1 };
     let n = lines.end - lines.start;
     if n == 1 {
-        format!("{verb} line {}", lines.start + 1)
-    } else {
-        format!("{verb} {n} lines ({} to {})", lines.start + 1, lines.end)
+        let part = if b.has_selection() && b.selection() != b.lines_span(lines.clone()) && b.selection() != (b.line_start(lines.start)..b.line_end(lines.start)) { "part of " } else { "" };
+        return format!("{verb} {part}line {}", lines.start + 1);
     }
+    // Say so when the first or last line is only partly in: a cut email is easy to miss.
+    let sel = b.selection();
+    let last = lines.end - 1;
+    let first_cut = sel.start != b.line_start(lines.start);
+    let last_cut = sel.end != b.lines_span(last..last + 1).end && sel.end != b.line_end(last);
+    let note = match (first_cut, last_cut) {
+        (true, true) => ", part of the first and last line",
+        (true, false) => ", part of the first line",
+        (false, true) => ", part of the last line",
+        _ => "",
+    };
+    format!("{verb} {n} lines ({} to {}){note}", lines.start + 1, lines.end)
 }
 
 pub fn cut(b: &mut Buffer) -> String {

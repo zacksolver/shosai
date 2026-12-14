@@ -391,6 +391,7 @@ impl App {
                     "menu" => app.shot_menu = Some(arg.to_string()),
                     "bookmark" => app.bookmark_all(),
                     "goto" => app.go_to_line(arg.parse().unwrap_or(1)),
+                    "gotobox" => app.dialog = Dialog::GoToLine(arg.to_string()),
                     "wrap" => app.settings.wrap = true,
                     // select:A-B selects lines A to B, as Select lines (Ctrl+Shift+G) does.
                     "select" => {
@@ -978,7 +979,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+F", "Find"),
     ("Ctrl+H", "Find and replace"),
     ("F3 / Shift+F3", "Next / previous match"),
-    ("Ctrl+G", "Go to line"),
+    ("Ctrl+G", "Go to line (Shift+Enter selects to it)"),
     ("Ctrl+Shift+G", "Select lines N to M"),
     ("Ctrl+/", "Toggle comment"),
     ("Ctrl+D", "Duplicate line"),
@@ -999,6 +1000,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Alt+Z", "Word wrap"),
     ("Ctrl+= / Ctrl+- / Ctrl+0", "Zoom in / out / reset"),
     ("Ctrl+click, Shift+click", "Mark a line, then select whole lines to it"),
+    ("Click, F3, Shift+click", "Select from the clicked line to a found one"),
     ("Ctrl+Shift+click", "Select whole lines from the caret's line"),
     ("F1", "This list"),
     ("Esc", "Close the dialog or the find bar"),
