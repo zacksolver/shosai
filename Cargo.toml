@@ -6,6 +6,8 @@ edition = "2024"
 [dependencies]
 eframe = { version = "0.37", default-features = false, features = ["glow", "wayland", "x11", "default_fonts", "clipboard"] }
 egui_commonmark = "0.26.0"
+# Colour emoji (Noto Color Emoji from the system) in the editor and the UI.
+epaint = { version = "0.37", features = ["color_fonts"] }
 memchr = "2.8.3"
 png = "0.18.1"
 pulldown-cmark = "0.13.6"

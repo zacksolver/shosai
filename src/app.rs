@@ -291,6 +291,14 @@ pub fn install_fonts(ctx: &egui::Context) {
     // Last-resort bundled fonts.
     prop.push("anybody".into());
     mono.push("azeret".into());
+    // Colour emoji from the system, ahead of egui's monochrome emoji, so 🎁 ✅ 🚀 show
+    // as real pictures. Text letters and digits still come from the fonts above.
+    if let Some(bytes) = system_font("Noto Color Emoji", "") {
+        fonts.font_data.insert("emoji".into(), Arc::new(FontData::from_owned(bytes)));
+        for v in [&mut prop, &mut mono, &mut bold, &mut italic] {
+            v.push("emoji".into());
+        }
+    }
     // Fallbacks for symbols and CJK text, from the system (Noto on Omarchy).
     let mut tail = vec![];
     for family in ["Noto Sans", "Noto Sans Symbols 2", "Noto Sans Symbols", "Noto Sans CJK JP"] {
